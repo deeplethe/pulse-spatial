@@ -181,6 +181,19 @@ theorem no_start_without_change (c : Condition) (σ : Assignment) :
   rw [after] at before
   exact Bool.noConfusion before
 
+/-- Starting and cancelling are mutually exclusive at one sample, because both
+constrain the same prior value in opposite directions.
+
+This is stronger than the ordering the implementation documents.  Cancellation
+runs before creation there, but no rule can be subject to both at one sample, so
+the outcome does not depend on that order.  The order is a readability choice,
+not a correctness condition. -/
+theorem starts_cancels_exclusive (c : Condition) (σ σ' : Assignment) :
+    ¬ (Starts c σ σ' ∧ Cancels c σ σ') := by
+  rintro ⟨⟨before, _⟩, ⟨held, _⟩⟩
+  rw [before] at held
+  exact Bool.noConfusion held
+
 /-! ### Lifecycle for condition-driven rules -/
 
 structure ConditionRule where

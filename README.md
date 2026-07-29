@@ -200,8 +200,13 @@ crossing-driven lifecycle without changing it; that a condition not mentioning
 the sampled member cannot flip, which is what makes the runtime's restricted
 re-evaluation sound rather than an unchecked optimization; that any one false
 conjunct cancels the conjunction; and that a composite monitor's deadline runs
-from the sample completing it. Emission, within-sample cancellation ordering,
-and the immediate-rule pass are not mechanized for composites.
+from the sample completing it. `PulseFormal.Signals` covers the rest of one
+sample: a step's trace is exactly the due monitors, an emission only follows a
+reached deadline and happens at most once, starting and cancelling are mutually
+exclusive so the documented cancel-before-create order is not load bearing, and
+a `decide`-checked regression pins monitor creation to the state before the
+immediate pass. The fold over immediate rules is not characterized, and no
+theorem relates either module to the Python runtime.
 `PulseFormal.Signals` is the executable counterpart one level up: it runs the
 condition lifecycle directly on membership bits rather than on positions, which
 is the level at which conjunctive guards are defined. The Lean and Python

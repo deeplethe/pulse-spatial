@@ -396,10 +396,31 @@ exactly as it does in `PulseFormal.Core`. The module proves:
   sample that completed the conjunction, with `startComposite_guard_holds`,
   `startComposite_future`, and `startComposite_length_le` alongside.
 
-The mechanization covers the condition algebra and monitor creation. It does
-not model emission, cancellation ordering within a sample, or the immediate
-rule pass, and no theorem relates it to the Python runtime; the Lean/Python
-trace bridge remains the Point-only 32-case grid.
+`PulseFormal.Signals` carries the executable step and covers the rest of one
+sample:
+
+- *emission* — `signalSample_trace` and `signalAdvance_trace` pin a step's trace
+  to exactly the due monitors; `due_deadline_reached` shows an emission only
+  follows a reached deadline; `due_not_remaining` shows a due monitor is
+  dropped, so it emits at most once; `dueEvents_effective_le_emitted` fixes the
+  reported times;
+- *ordering within a sample* — `signalSample_pending_decomposition` records that
+  cancellation runs before creation, and `starts_cancels_exclusive` shows that
+  order is not load bearing, since no rule can be both cancelled and started by
+  one sample. The `decide`-checked
+  `monitor_creation_precedes_immediate_regression` distinguishes the two
+  possible orders of monitor creation and the immediate pass: only the
+  documented one both creates the monitor and fires the immediate rule;
+- *the immediate pass* — `applyCompositeImmediate_no_start`,
+  `applyCompositeImmediate_guard_fails`, and
+  `applyCompositeImmediate_other_subject` bound what a rule may change, and
+  `applyCompositeImmediates_quiet_of_not_mentions` extends the frame property
+  through the whole pass.
+
+Two limits remain. The fold over immediate rules is not characterized, so which
+rule wins when several could fire is fixed by the definition rather than by a
+theorem. And no theorem relates either module to the Python runtime: that
+correspondence is the finite trace bridge, not refinement.
 
 **Excluded.** Disjunction and nested negation are not in the guard language;
 only conjunctions of atoms are. A guard ranges over one process parameter, so

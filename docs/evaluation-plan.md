@@ -41,7 +41,7 @@ must not be reported as evidence for another.
 | E13 | Official RDF source integrity and inventory audit | OGC `ogc-geosparql` tag `1.1.0-ghpages` | Executed | 55 Annex allocations are source-corroborated; 55/58/52 inventory differences are explicit, not treated as an ETS |
 | E14 | Same 7,396 Point/Polygon pairs and four predicates as E8 | PostgreSQL 18/PostGIS 3.6 | Executed | Zero-mismatch PULSE/Jena/PostGIS triangulation on one shared workload |
 | E15 | Lean post-parse compiler subset plus canonical IR for the paper listing | Lean 4.30.0 exporter + Python compiler | Executed | Conditional/local compiler lemmas for the mechanized subset; exact cross-implementation IR equality for one executable model |
-| E16 | Conjunctive guard algebra, joint clock frame property, composite monitor creation | Lean 4.30.0 over an abstract membership assignment | Executed | Conservativity of conditions over crossings, soundness of restricting re-evaluation to mentioning conditions, cancellation by any conjunct, exact composite deadline; no emission, ordering, or Python-refinement claim |
+| E16 | Conjunctive guard algebra, joint clock frame property, and the whole of one sample: monitor creation, emission, within-sample ordering, immediate pass | Lean 4.30.0 over an abstract membership assignment | Executed | Conservativity of conditions over crossings, soundness of restricting re-evaluation to mentioning conditions, cancellation by any conjunct, exact composite deadline, emission only after a reached deadline and at most once, mutual exclusion of start and cancel, and the pre-immediate state seen by monitor creation; the immediate fold is not characterized and no Python-refinement claim is made |
 | E17 | 128-case two-signal grid: final state, live monitor count, sustained emissions | Lean 4.30.0 `PulseFormal.Signals` executable kernel vs the production Python runtime | Executed | Exact observable agreement of the condition-driven lifecycle over the declared finite grid; not a refinement theorem and not a claim about instantaneous crossings |
 
 ## Current E3 protocol
@@ -100,11 +100,16 @@ are excluded because the current language slice cannot represent them.
   live monitor count, and sustained emissions; per-zone instantaneous crossings
   are E0's spatial grid and are not re-derived. State that the grid yields six
   distinct observable outcomes, so the agreement is not vacuous.
-- Describe E16 as an algebra and creation-lifecycle result over an abstract
-  membership assignment. It does not mechanize emission, within-sample
-  cancellation ordering, or the immediate-rule pass for composite guards, and
-  no theorem relates it to the Python runtime. Multi-signal behaviour in the
-  implementation rests on tests, not on this module.
+- Describe E16 as covering one sample over an abstract membership assignment:
+  the condition algebra, monitor creation, emission, within-sample ordering,
+  and the immediate pass. Two limits must be stated with it. The fold over
+  immediate rules is not characterized, so precedence among several firing
+  rules is fixed by the definition rather than proved. And no theorem relates
+  the module to the Python runtime; that correspondence is E17's finite grid,
+  which is agreement, not refinement. Report the ordering result honestly: the
+  documented order is checked by a decidable regression, and
+  `starts_cancels_exclusive` shows the cancel-before-create order is not load
+  bearing rather than that it was needed.
 - Do not describe E9 or E15 as a proof of floating-point geometry, the complete
   parser/compiler, state-domain preservation, or arbitrary Python-runtime
   refinement. E15 checks conditional/local Lean compiler lemmas and one
