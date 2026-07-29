@@ -58,6 +58,30 @@ A `while` state guard becomes a `pulse:state` graph pattern, matching the
 runtime rule that the constraint is inactive when the guarded state is absent
 or different.
 
+## Non-spatial zones and signals
+
+GeoSPARQL covers the spatial case and SOSA covers observation regardless of
+domain, but no standard term describes a numeric interval or a categorical
+value set as a named region of a signal's value space. Those project as
+PULSE-native resources rather than being forced into a geometry vocabulary they
+do not belong to:
+
+- a zone becomes `pulse:Zone` carrying `pulse:domain`, `pulse:observesMember`,
+  and either `pulse:minimum`/`pulse:maximum`/`pulse:unit` or one
+  `pulse:admissibleValue` per admitted value;
+- a member that is neither the position role nor the state role becomes
+  `pulse:Signal` carrying `pulse:subject`, `pulse:member`, `pulse:value`, and
+  `pulse:modality pulse:Asserted`.
+
+A spatial region keeps its GeoSPARQL projection and is not duplicated as a
+`pulse:Zone`. Positions and states likewise keep `geo:asWKT` and `pulse:state`
+and are not repeated as generic signals.
+
+Consumers should treat the PULSE-native terms as PULSE-specific. Aligning
+`pulse:unit` with QUDT and projecting derived events through an event or
+OWL-Time profile are both open; today no derived `enters`, `leaves`, or
+sustained event is projected at all.
+
 ## Portability boundary
 
 The generated shapes require SHACL-SPARQL plus GeoSPARQL query functions. A

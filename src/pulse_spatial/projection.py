@@ -9,7 +9,13 @@ from typing import Iterable
 from urllib.parse import quote, urlsplit
 
 from .geometry import Geometry, to_geosparql_wkt
-from .model import GeofenceConstraint, LocationObservation, SpatialWorld
+from .model import (
+    POSITION_ROLE,
+    STATE_ROLE,
+    GeofenceConstraint,
+    LocationObservation,
+    SpatialWorld,
+)
 
 
 DEFAULT_BASE_IRI = "https://w3id.org/pulse-spatial/resource"
@@ -194,6 +200,83 @@ def project_sosa(
     return prefixes if not graph else f"{prefixes}\n{graph}"
 
 
+def _literal(value: object) -> str:
+    if isinstance(value, bool):
+        return f'"{str(value).lower()}"^^xsd:boolean'
+    if isinstance(value, int):
+        return f'"{value}"^^xsd:integer'
+    if isinstance(value, float):
+        return f'"{_number(value)}"^^xsd:decimal'
+    return _string(str(value))
+
+
+def _zone_blocks(world: SpatialWorld, base_iri: str) -> list[str]:
+    """Project zones that no standard vocabulary covers.
+
+    Spatial regions keep their GeoSPARQL projection.  A numeric or categorical
+    zone has no equivalent standard term, so it is projected as a PULSE-native
+    resource rather than being forced into a geometry vocabulary it does not
+    belong to.
+    """
+
+    blocks: list[str] = []
+    for name, zone in sorted(world.zones.items()):
+        try:
+            domain_name = zone.domain.name
+        except Exception:  # pragma: no cover - a zone of an unknown domain
+            continue
+        if domain_name == "point":
+            continue
+        predicates = ["a pulse:Zone", f"pulse:domain {_string(domain_name)}"]
+        if zone.member is not None:
+            predicates.append(f"pulse:observesMember {_string(zone.member)}")
+        specification = zone.spec
+        if domain_name == "numeric":
+            predicates.append(f"pulse:minimum {_literal(float(specification.minimum))}")
+            predicates.append(f"pulse:maximum {_literal(float(specification.maximum))}")
+            if specification.unit is not None:
+                predicates.append(f"pulse:unit {_string(specification.unit)}")
+        elif domain_name == "enum":
+            predicates.extend(
+                f"pulse:admissibleValue {_string(value)}"
+                for value in sorted(specification.values)
+            )
+        blocks.append(_block(_iri(base_iri, "zone", name), predicates))
+    return blocks
+
+
+def _signal_blocks(world: SpatialWorld, base_iri: str) -> list[str]:
+    """Project asserted signal values that the role views do not already carry.
+
+    Positions project as GeoSPARQL geometry and states as ``pulse:state``.
+    Every other member is an authoritative fact too, so it is projected rather
+    than dropped.
+    """
+
+    covered = {
+        (subject, world.member_for_role(subject, role))
+        for subject, _ in world.values
+        for role in (POSITION_ROLE, STATE_ROLE)
+    }
+    blocks = []
+    for (subject, member), value in sorted(world.values.items()):
+        if (subject, member) in covered:
+            continue
+        blocks.append(
+            _block(
+                _iri(base_iri, "signal", f"{subject}.{member}"),
+                (
+                    "a pulse:Signal",
+                    f"pulse:subject <{_iri(base_iri, 'instance', subject)}>",
+                    f"pulse:member {_string(member)}",
+                    f"pulse:value {_literal(value)}",
+                    "pulse:modality pulse:Asserted",
+                ),
+            )
+        )
+    return blocks
+
+
 def project_data_graph(
     world: SpatialWorld,
     base_iri: str = DEFAULT_BASE_IRI,
@@ -239,6 +322,8 @@ def project_data_graph(
         )
         for name, state in sorted(world.states.items())
     )
+    blocks.extend(_zone_blocks(world, base_iri))
+    blocks.extend(_signal_blocks(world, base_iri))
     observation_graph = _observation_graph(world, base_iri)
     if observation_graph:
         blocks.append(observation_graph)
