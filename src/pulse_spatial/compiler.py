@@ -20,6 +20,8 @@ from .language import (
     ValueQuestion,
 )
 from .model import (
+    POSITION_ROLE,
+    STATE_ROLE,
     GeofenceConstraint,
     LocationObservation,
     SpatialViolation,
@@ -406,7 +408,21 @@ def compile_document(document: ModelDocument) -> CompiledModel:
             states[instance_name] = value
             instance_values[(instance_name, state.name)] = value
 
-    world = SpatialWorld(regions=regions, positions=positions, states=states)
+    # Bind each instance's declared member names to the position and state
+    # roles, so the role views resolve to the model's own vocabulary rather
+    # than to a hard-coded member name.
+    roles: dict[tuple[str, str], str] = {}
+    for instance_name, entity_name in instance_entities.items():
+        spatial_member = spatial_members.get(entity_name)
+        if spatial_member is not None:
+            roles[(instance_name, POSITION_ROLE)] = spatial_member
+        state_member = state_members.get(entity_name)
+        if state_member is not None:
+            roles[(instance_name, STATE_ROLE)] = state_member
+
+    world = SpatialWorld(
+        regions=regions, positions=positions, states=states, roles=roles
+    )
     for observation in document.observations:
         entity_name = _require_instance_reference(
             observation.reference, instances, instance_entities, entity_members

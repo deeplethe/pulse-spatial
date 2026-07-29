@@ -9,6 +9,19 @@ from .compiler import (
     compile_pulse,
     load_pulse,
 )
+from .domains import (
+    CROSSING_PREDICATE,
+    PREDICATE_COVERED_BY,
+    PREDICATE_INSIDE,
+    Domain,
+    DomainError,
+    PointDomain,
+    domain_for_value,
+    domain_for_zone,
+    membership,
+    register_domain,
+    registered_domains,
+)
 from .geometry import (
     CRS84,
     Point,
@@ -19,6 +32,8 @@ from .geometry import (
     within,
 )
 from .model import (
+    POSITION_ROLE,
+    STATE_ROLE,
     GeofenceConstraint,
     LocationObservation,
     SpatialViolation,
@@ -55,11 +70,24 @@ from .validation import (
 )
 
 __all__ = [
+    "CROSSING_PREDICATE",
     "CRS84",
     "CompiledModel",
     "CrossViewValidation",
     "DEFAULT_BASE_IRI",
+    "Domain",
+    "DomainError",
     "EventKind",
+    "POSITION_ROLE",
+    "PREDICATE_COVERED_BY",
+    "PREDICATE_INSIDE",
+    "PointDomain",
+    "STATE_ROLE",
+    "domain_for_value",
+    "domain_for_zone",
+    "membership",
+    "register_domain",
+    "registered_domains",
     "GeofenceConstraint",
     "GeofenceEvent",
     "GeofenceRule",

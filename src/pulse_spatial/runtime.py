@@ -7,7 +7,8 @@ from datetime import datetime, timedelta
 from enum import Enum
 from typing import Iterable
 
-from .geometry import Point, covered_by
+from .domains import CROSSING_PREDICATE, membership
+from .geometry import Point
 from .model import SpatialWorld
 
 
@@ -122,8 +123,8 @@ class SpatialRuntime:
         for region_name, region in self.world.regions.items():
             if region.crs != source.crs:
                 continue
-            was_inside = covered_by(source, region)
-            is_inside = covered_by(target, region)
+            was_inside = membership(source, region, CROSSING_PREDICATE)
+            is_inside = membership(target, region, CROSSING_PREDICATE)
             if not was_inside and is_inside:
                 events.append(GeofenceEvent(EventKind.ENTERS, subject, region_name))
             elif was_inside and not is_inside:

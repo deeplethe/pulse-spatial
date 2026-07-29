@@ -1,11 +1,27 @@
-"""Role-aware spatial records and authoritative world state."""
+"""Role-aware records and authoritative world state.
+
+The authoritative store is keyed by ``(subject, member)`` so that one object can
+carry several typed signals.  ``positions`` and ``states`` remain available as
+live views over that store: they resolve the member currently bound to the
+position role and the state role for each subject.  Existing callers keep their
+read, write, iteration, and equality behaviour, while the store itself no longer
+assumes that a subject has exactly one position and exactly one state.
+"""
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from collections.abc import Iterator, MutableMapping
+from dataclasses import dataclass
 from datetime import datetime
+from typing import Any
 
-from .geometry import Point, Polygon, covered_by, within
+from .domains import PREDICATE_COVERED_BY, PREDICATE_INSIDE, membership
+from .geometry import Point, Polygon
+
+#: Role names.  A role is a language-level position ("the spatial signal of this
+#: object") that a concrete member name is bound to at compile time.
+POSITION_ROLE = "position"
+STATE_ROLE = "state"
 
 
 @dataclass(frozen=True, slots=True)
@@ -44,7 +60,7 @@ class GeofenceConstraint:
     name: str
     subject: str
     region: str
-    predicate: str = "inside"
+    predicate: str = PREDICATE_INSIDE
     while_state: str | None = None
     property_name: str = "position"
 
@@ -62,10 +78,13 @@ class GeofenceConstraint:
                 SpatialViolation(self.name, self.subject, self.region, "region is missing"),
             )
 
-        predicate = {"inside": within, "coveredBy": covered_by}.get(self.predicate)
-        if predicate is None:
+        if self.predicate not in {PREDICATE_INSIDE, PREDICATE_COVERED_BY}:
             raise ValueError(f"Unsupported spatial predicate: {self.predicate}")
-        if predicate(world.positions[self.subject], world.regions[self.region]):
+        if membership(
+            world.positions[self.subject],
+            world.regions[self.region],
+            self.predicate,
+        ):
             return ()
         return (
             SpatialViolation(
@@ -77,25 +96,124 @@ class GeofenceConstraint:
         )
 
 
-@dataclass(slots=True)
+class _RoleView(MutableMapping):
+    """Live subject-keyed view over the members bound to one role.
+
+    Reads and writes go straight through to the owning world, so mutation via
+    the view and mutation via the general store cannot diverge.
+    """
+
+    __slots__ = ("_world", "_role")
+
+    def __init__(self, world: "SpatialWorld", role: str) -> None:
+        self._world = world
+        self._role = role
+
+    def _member(self, subject: str) -> str:
+        return self._world.member_for_role(subject, self._role)
+
+    def __getitem__(self, subject: str) -> Any:
+        try:
+            return self._world.values[(subject, self._member(subject))]
+        except KeyError:
+            raise KeyError(subject) from None
+
+    def __setitem__(self, subject: str, value: Any) -> None:
+        self._world.values[(subject, self._member(subject))] = value
+
+    def __delitem__(self, subject: str) -> None:
+        try:
+            del self._world.values[(subject, self._member(subject))]
+        except KeyError:
+            raise KeyError(subject) from None
+
+    def __iter__(self) -> Iterator[str]:
+        return iter(
+            [
+                subject
+                for subject, member in self._world.values
+                if self._world.member_for_role(subject, self._role) == member
+            ]
+        )
+
+    def __len__(self) -> int:
+        return sum(1 for _ in self)
+
+    def __repr__(self) -> str:
+        return repr(dict(self))
+
+
+@dataclass(slots=True, init=False)
 class SpatialWorld:
-    regions: dict[str, Polygon] = field(default_factory=dict)
-    positions: dict[str, Point] = field(default_factory=dict)
-    states: dict[str, str] = field(default_factory=dict)
-    observations: list[LocationObservation] = field(default_factory=list)
+    """Authoritative facts keyed by ``(subject, member)``.
+
+    ``positions`` and ``states`` are accepted as constructor arguments and
+    exposed as live views for the position and state roles.
+    """
+
+    regions: dict[str, Polygon]
+    values: dict[tuple[str, str], Any]
+    roles: dict[tuple[str, str], str]
+    observations: list[LocationObservation]
+
+    def __init__(
+        self,
+        regions: dict[str, Polygon] | None = None,
+        positions: dict[str, Point] | None = None,
+        states: dict[str, str] | None = None,
+        observations: list[LocationObservation] | None = None,
+        values: dict[tuple[str, str], Any] | None = None,
+        roles: dict[tuple[str, str], str] | None = None,
+    ) -> None:
+        self.regions = dict(regions or {})
+        self.values = dict(values or {})
+        self.roles = dict(roles or {})
+        self.observations = list(observations or [])
+        for subject, value in (positions or {}).items():
+            self.values[(subject, self.member_for_role(subject, POSITION_ROLE))] = value
+        for subject, value in (states or {}).items():
+            self.values[(subject, self.member_for_role(subject, STATE_ROLE))] = value
+
+    def member_for_role(self, subject: str, role: str) -> str:
+        """Return the member bound to ``role`` for ``subject``.
+
+        An unbound role resolves to a member named after the role itself, which
+        is what a world built directly from ``positions``/``states`` mappings
+        expects.
+        """
+
+        return self.roles.get((subject, role), role)
+
+    def bind_role(self, subject: str, role: str, member: str) -> None:
+        """Bind ``role`` to a concrete member name for ``subject``."""
+
+        self.roles[(subject, role)] = member
+
+    @property
+    def positions(self) -> MutableMapping:
+        return _RoleView(self, POSITION_ROLE)
+
+    @property
+    def states(self) -> MutableMapping:
+        return _RoleView(self, STATE_ROLE)
+
+    def value_of(self, subject: str, member: str) -> Any:
+        """Return one signal value regardless of the role it plays."""
+
+        return self.values[(subject, member)]
 
     def clone(self) -> "SpatialWorld":
         return SpatialWorld(
             regions=dict(self.regions),
-            positions=dict(self.positions),
-            states=dict(self.states),
+            values=dict(self.values),
+            roles=dict(self.roles),
             observations=list(self.observations),
         )
 
     def assert_position(self, subject: str, value: Point) -> None:
         if not subject:
             raise ValueError("Position subject is required")
-        self.positions[subject] = value
+        self.values[(subject, self.member_for_role(subject, POSITION_ROLE))] = value
 
     def record_observation(self, observation: LocationObservation) -> None:
         self.observations.append(observation)
