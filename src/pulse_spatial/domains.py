@@ -183,9 +183,60 @@ class NumericDomain:
         return None
 
 
+@dataclass(frozen=True, slots=True)
+class ValueSet:
+    """A set of admissible values drawn from a finite state domain."""
+
+    values: frozenset[str]
+
+    def __post_init__(self) -> None:
+        if not self.values:
+            raise ValueError("A value set requires at least one value")
+
+
+class EnumDomain:
+    """Membership in a set of categorical values.
+
+    A finite value domain has no boundary, so ``inside`` and ``coveredBy``
+    coincide here.  That is why :meth:`supported_predicates` is part of the
+    protocol: predicate availability is a property of the domain, and the
+    compiler is expected to consult it rather than assume the spatial pair.
+    """
+
+    name = "enum"
+
+    def accepts_value(self, value: Any) -> bool:
+        return isinstance(value, str)
+
+    def accepts_zone(self, zone: Any) -> bool:
+        return isinstance(zone, ValueSet)
+
+    def supported_predicates(self) -> frozenset[str]:
+        return frozenset({PREDICATE_INSIDE, PREDICATE_COVERED_BY})
+
+    def membership(self, value: Any, zone: Any, predicate: str) -> bool:
+        if predicate not in self.supported_predicates():
+            raise DomainError(
+                f"domain {self.name!r} does not support predicate {predicate!r}"
+            )
+        if not self.accepts_value(value):
+            raise DomainError(f"domain {self.name!r} cannot evaluate {value!r}")
+        if not self.accepts_zone(zone):
+            raise DomainError(f"domain {self.name!r} cannot use zone {zone!r}")
+        return value in zone.values
+
+    def zone_applies(self, value: Any, zone: Any) -> bool:
+        return isinstance(zone, ValueSet)
+
+    def require_compatible_update(
+        self, subject: str, source: Any, target: Any
+    ) -> None:
+        return None
+
+
 #: Registration order is the resolution order and is therefore part of the
 #: observable contract: the first domain accepting a value owns it.
-_REGISTRY: list[Domain] = [PointDomain(), NumericDomain()]
+_REGISTRY: list[Domain] = [PointDomain(), NumericDomain(), EnumDomain()]
 
 
 def register_domain(domain: Domain) -> None:

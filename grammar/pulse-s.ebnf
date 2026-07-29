@@ -13,8 +13,10 @@ region              = "region", identifier, "crs", identifier, "=", polygon ;
    signals.  A region is the spatial spelling of the same idea and applies to
    whichever member holds the subject's position. *)
 zone                = "zone", identifier, "over", type_reference, "=",
-                      "range", "[", number, ",", number, "]",
+                      ( numeric_zone | enum_zone ) ;
+numeric_zone        = "range", "[", number, ",", number, "]",
                       [ "unit", string ] ;
+enum_zone           = "oneof", "[", identifier, { ",", identifier }, "]" ;
 
 entity              = "entity", identifier, "{", { entity_member }, "}" ;
 entity_member       = property | spatial_property | state ;

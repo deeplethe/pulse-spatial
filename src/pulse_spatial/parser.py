@@ -266,6 +266,15 @@ class _Parser:
         self.expect("over")
         reference = self.reference()
         self.expect("=")
+        if self.accept("oneof"):
+            self.expect("[")
+            values = [self.identifier()]
+            while self.accept(","):
+                values.append(self.identifier())
+            self.expect("]")
+            return ZoneDecl(
+                name, reference.owner, reference.member, values=tuple(values)
+            )
         self.expect("range")
         self.expect("[")
         minimum = self.number()
@@ -274,7 +283,12 @@ class _Parser:
         self.expect("]")
         unit = self.string() if self.accept("unit") else None
         return ZoneDecl(
-            name, reference.owner, reference.member, float(minimum), float(maximum), unit
+            name,
+            reference.owner,
+            reference.member,
+            float(minimum),
+            float(maximum),
+            unit,
         )
 
     def entity(self) -> EntityDecl:

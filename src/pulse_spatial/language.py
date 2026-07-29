@@ -55,9 +55,12 @@ class ZoneDecl:
     name: str
     entity: str
     member: str
-    minimum: float
-    maximum: float
+    minimum: float | None = None
+    maximum: float | None = None
     unit: str | None = None
+    #: Set when the zone is declared over a finite state domain instead of a
+    #: numeric range.
+    values: tuple[str, ...] | None = None
 
 
 @dataclass(frozen=True, slots=True)

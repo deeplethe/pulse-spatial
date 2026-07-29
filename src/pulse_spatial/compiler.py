@@ -7,7 +7,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Iterable, TypeVar
 
-from .domains import Interval, membership
+from .domains import Interval, ValueSet, membership
 from .geometry import Point, Polygon, covered_by, within
 from .language import (
     Duration,
@@ -379,6 +379,29 @@ def compile_document(document: ModelDocument) -> CompiledModel:
             raise PulseModelError(
                 f"zone {name!r} references unknown entity {declaration.entity!r}"
             )
+        if declaration.values is not None:
+            state = next(
+                (item for item in entity.states if item.name == declaration.member),
+                None,
+            )
+            if state is None:
+                raise PulseModelError(
+                    f"zone {name!r} declares a value set, so "
+                    f"{declaration.entity}.{declaration.member} must be a state member"
+                )
+            unknown = [
+                value for value in declaration.values if value not in state.values
+            ]
+            if unknown:
+                raise PulseModelError(
+                    f"zone {name!r} uses values outside "
+                    f"{declaration.entity}.{declaration.member}: {', '.join(unknown)}"
+                )
+            numeric_zones[name] = Zone(
+                name, ValueSet(frozenset(declaration.values)), member=declaration.member
+            )
+            zone_entities[name] = declaration.entity
+            continue
         member = next(
             (item for item in entity.properties if item.name == declaration.member),
             None,
@@ -696,10 +719,28 @@ def compile_document(document: ModelDocument) -> CompiledModel:
                 None,
             )
             if member is None:
-                raise PulseModelError(
-                    f"scenario {name!r} assumption {assumption.reference} is not a "
-                    f"property of {entity_name!r}"
+                state = next(
+                    (
+                        item
+                        for item in entities[entity_name].states
+                        if item.name == assumption.reference.member
+                    ),
+                    None,
                 )
+                if state is None:
+                    raise PulseModelError(
+                        f"scenario {name!r} assumption {assumption.reference} is not a "
+                        f"member of {entity_name!r}"
+                    )
+                if assumption.value not in state.values:
+                    raise PulseModelError(
+                        f"scenario {name!r} assumption {assumption.reference} must be "
+                        f"one of {state.values!r}"
+                    )
+                actions.append(
+                    (assumption.reference.owner, state.name, assumption.value)
+                )
+                continue
             if spatial_members.get(entity_name) == assumption.reference.member:
                 if not isinstance(assumption.value, GeometryLiteral):
                     raise PulseModelError(
