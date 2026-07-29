@@ -7,9 +7,9 @@ from datetime import datetime, timedelta
 from enum import Enum
 from typing import Iterable
 
-from .domains import CROSSING_PREDICATE, membership
+from .domains import CROSSING_PREDICATE, domain_for_value, membership
 from .geometry import Point
-from .model import SpatialWorld
+from .model import POSITION_ROLE, SpatialWorld
 
 
 class EventKind(str, Enum):
@@ -107,30 +107,42 @@ class SpatialRuntime:
             )
 
     def move(self, subject: str, target: Point) -> tuple[GeofenceEvent, ...]:
+        """Update the subject's position role.  Kept for spatial callers."""
+
+        return self.update(
+            subject, self.world.member_for_role(subject, POSITION_ROLE), target
+        )
+
+    def update(self, subject: str, member: str, target: object) -> tuple[GeofenceEvent, ...]:
+        """Sample one signal and derive the crossings it causes.
+
+        Only zones observing ``member`` can change their membership bit, so the
+        scan is restricted to those.  Every other signal keeps its held value.
+        """
+
         if self.declared_subjects is not None and subject not in self.declared_subjects:
             raise ValueError(f"Unknown declared subject: {subject!r}")
-        source = self.world.positions.get(subject)
+        source = self.world.values.get((subject, member))
         if source is None:
-            self.world.assert_position(subject, target)
+            self.world.values[(subject, member)] = target
             return ()
-        if source.crs != target.crs:
-            raise ValueError(
-                f"Cannot move {subject!r} between CRSs: "
-                f"{source.crs!r} != {target.crs!r}"
-            )
+        domain = domain_for_value(source)
+        domain.require_compatible_update(subject, source, target)
 
         events: list[GeofenceEvent] = []
-        for region_name, region in self.world.regions.items():
-            if region.crs != source.crs:
+        for zone_name, zone in self.world.zones.items():
+            if self.world.member_for_zone(subject, zone) != member:
                 continue
-            was_inside = membership(source, region, CROSSING_PREDICATE)
-            is_inside = membership(target, region, CROSSING_PREDICATE)
+            if not domain.zone_applies(source, zone.spec):
+                continue
+            was_inside = membership(source, zone.spec, CROSSING_PREDICATE)
+            is_inside = membership(target, zone.spec, CROSSING_PREDICATE)
             if not was_inside and is_inside:
-                events.append(GeofenceEvent(EventKind.ENTERS, subject, region_name))
+                events.append(GeofenceEvent(EventKind.ENTERS, subject, zone_name))
             elif was_inside and not is_inside:
-                events.append(GeofenceEvent(EventKind.LEAVES, subject, region_name))
+                events.append(GeofenceEvent(EventKind.LEAVES, subject, zone_name))
 
-        self.world.assert_position(subject, target)
+        self.world.values[(subject, member)] = target
         for rule in self.rules:
             if self.world.states.get(rule.subject) != rule.from_state:
                 continue
@@ -293,17 +305,36 @@ class TemporalSpatialRuntime:
         target: Point,
         observed_at: datetime,
     ) -> TemporalStepResult:
+        """Sample the subject's position role.  Kept for spatial callers."""
+
+        return self.update_at(
+            subject,
+            self.world.member_for_role(subject, POSITION_ROLE),
+            target,
+            observed_at,
+        )
+
+    def update_at(
+        self,
+        subject: str,
+        member: str,
+        target: object,
+        observed_at: datetime,
+    ) -> TemporalStepResult:
+        """Sample one signal at a point in time.
+
+        The monitor lifecycle below is written against membership bits only, so
+        it is identical whichever domain produced the crossing.
+        """
+
         _require_aware(observed_at, "Observation time")
         if self.declared_subjects is not None and subject not in self.declared_subjects:
             raise ValueError(f"Unknown declared subject: {subject!r}")
         if observed_at < self.current_time:
             raise ValueError("Temporal runtime cannot move backwards")
-        source = self.world.positions.get(subject)
-        if source is not None and source.crs != target.crs:
-            raise ValueError(
-                f"Cannot move {subject!r} between CRSs: "
-                f"{source.crs!r} != {target.crs!r}"
-            )
+        source = self.world.values.get((subject, member))
+        if source is not None:
+            domain_for_value(source).require_compatible_update(subject, source, target)
         sustained = self.advance_to(observed_at)
         # Detect and commit the sampled crossing without applying state rules.
         # Monitor eligibility is intentionally evaluated against the state at
@@ -312,7 +343,7 @@ class TemporalSpatialRuntime:
         instantaneous = SpatialRuntime(
             self.world,
             declared_subjects=self.declared_subjects,
-        ).move(subject, target)
+        ).update(subject, member, target)
         for event in instantaneous:
             cancelled = tuple(
                 name

@@ -15,6 +15,8 @@ they quantify over the membership bit rather than over any particular geometry.
 
 from __future__ import annotations
 
+from dataclasses import dataclass
+from math import isfinite
 from typing import Any, Protocol, runtime_checkable
 
 from .geometry import Point, Polygon, covered_by, within
@@ -53,6 +55,18 @@ class Domain(Protocol):
     def membership(self, value: Any, zone: Any, predicate: str) -> bool:
         """Return the membership bit for ``value`` in ``zone``."""
 
+    def zone_applies(self, value: Any, zone: Any) -> bool:
+        """Return whether ``zone`` can be evaluated against ``value`` at all.
+
+        A zone that does not apply is skipped silently rather than raising, so
+        that a model may declare zones over frames a given subject never uses.
+        """
+
+    def require_compatible_update(
+        self, subject: str, source: Any, target: Any
+    ) -> None:
+        """Raise if replacing ``source`` with ``target`` is not admissible."""
+
 
 class PointDomain:
     """Point-in-Polygon membership for the executable spatial slice.
@@ -90,10 +104,88 @@ class PointDomain:
             raise DomainError(f"domain {self.name!r} cannot use zone {zone!r}")
         return bool(test(value, zone))
 
+    def zone_applies(self, value: Any, zone: Any) -> bool:
+        # A polygon declared in another CRS is not comparable, and skipping it
+        # preserves the pre-existing per-region CRS filter in the runtime.
+        return isinstance(zone, Polygon) and zone.crs == value.crs
+
+    def require_compatible_update(
+        self, subject: str, source: Any, target: Any
+    ) -> None:
+        if source.crs != target.crs:
+            raise ValueError(
+                f"Cannot move {subject!r} between CRSs: "
+                f"{source.crs!r} != {target.crs!r}"
+            )
+
+
+@dataclass(frozen=True, slots=True)
+class Interval:
+    """A closed numeric range with an optional declared unit.
+
+    The two predicates mirror the spatial pair exactly: the endpoints are the
+    boundary, so ``coveredBy`` admits them and ``inside`` excludes them.  That
+    correspondence is why the same event vocabulary applies unchanged.
+    """
+
+    minimum: float
+    maximum: float
+    unit: str | None = None
+
+    def __post_init__(self) -> None:
+        if not isfinite(self.minimum) or not isfinite(self.maximum):
+            raise ValueError("Interval bounds must be finite")
+        if self.minimum > self.maximum:
+            raise ValueError("Interval lower bound cannot exceed its upper bound")
+
+    def on_boundary(self, value: float) -> bool:
+        return value == self.minimum or value == self.maximum
+
+
+class NumericDomain:
+    """Scalar membership in a declared interval.
+
+    Values carry no unit at runtime; the compiler is responsible for rejecting
+    a zone whose declared unit differs from the member it observes, exactly as
+    the spatial path rejects a CRS mismatch.
+    """
+
+    name = "numeric"
+
+    def accepts_value(self, value: Any) -> bool:
+        return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+    def accepts_zone(self, zone: Any) -> bool:
+        return isinstance(zone, Interval)
+
+    def supported_predicates(self) -> frozenset[str]:
+        return frozenset({PREDICATE_INSIDE, PREDICATE_COVERED_BY})
+
+    def membership(self, value: Any, zone: Any, predicate: str) -> bool:
+        if predicate not in self.supported_predicates():
+            raise DomainError(
+                f"domain {self.name!r} does not support predicate {predicate!r}"
+            )
+        if not self.accepts_value(value):
+            raise DomainError(f"domain {self.name!r} cannot evaluate {value!r}")
+        if not self.accepts_zone(zone):
+            raise DomainError(f"domain {self.name!r} cannot use zone {zone!r}")
+        if predicate == PREDICATE_INSIDE:
+            return zone.minimum < value < zone.maximum
+        return zone.minimum <= value <= zone.maximum
+
+    def zone_applies(self, value: Any, zone: Any) -> bool:
+        return isinstance(zone, Interval)
+
+    def require_compatible_update(
+        self, subject: str, source: Any, target: Any
+    ) -> None:
+        return None
+
 
 #: Registration order is the resolution order and is therefore part of the
 #: observable contract: the first domain accepting a value owns it.
-_REGISTRY: list[Domain] = [PointDomain()]
+_REGISTRY: list[Domain] = [PointDomain(), NumericDomain()]
 
 
 def register_domain(domain: Domain) -> None:

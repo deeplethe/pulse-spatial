@@ -15,7 +15,12 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 
-from .domains import PREDICATE_COVERED_BY, PREDICATE_INSIDE, membership
+from .domains import (
+    PREDICATE_COVERED_BY,
+    PREDICATE_INSIDE,
+    domain_for_zone,
+    membership,
+)
 from .geometry import Point, Polygon
 
 #: Role names.  A role is a language-level position ("the spatial signal of this
@@ -45,6 +50,68 @@ class LocationObservation:
             raise ValueError("Observation confidence must be between 0 and 1")
         if self.accuracy_m is not None and self.accuracy_m < 0:
             raise ValueError("Observation accuracy cannot be negative")
+
+
+@dataclass(frozen=True, slots=True)
+class Zone:
+    """A named region of one signal's value space.
+
+    ``member`` is the signal the zone observes.  ``None`` means the subject's
+    position role, which is how a legacy ``region`` declaration behaves: it
+    applies to every subject that carries a comparable position.
+    """
+
+    name: str
+    spec: Any
+    member: str | None = None
+
+    @property
+    def domain(self) -> Any:
+        return domain_for_zone(self.spec)
+
+
+class _SpecView(MutableMapping):
+    """Live name-keyed view over the zone specs of one domain."""
+
+    __slots__ = ("_world", "_domain_name")
+
+    def __init__(self, world: "SpatialWorld", domain_name: str) -> None:
+        self._world = world
+        self._domain_name = domain_name
+
+    def _owned(self, zone: Zone) -> bool:
+        try:
+            return zone.domain.name == self._domain_name
+        except Exception:
+            return False
+
+    def __getitem__(self, name: str) -> Any:
+        zone = self._world.zones.get(name)
+        if zone is None or not self._owned(zone):
+            raise KeyError(name)
+        return zone.spec
+
+    def __setitem__(self, name: str, spec: Any) -> None:
+        existing = self._world.zones.get(name)
+        member = existing.member if existing is not None else None
+        self._world.zones[name] = Zone(name, spec, member)
+
+    def __delitem__(self, name: str) -> None:
+        zone = self._world.zones.get(name)
+        if zone is None or not self._owned(zone):
+            raise KeyError(name)
+        del self._world.zones[name]
+
+    def __iter__(self) -> Iterator[str]:
+        return iter(
+            [name for name, zone in self._world.zones.items() if self._owned(zone)]
+        )
+
+    def __len__(self) -> int:
+        return sum(1 for _ in self)
+
+    def __repr__(self) -> str:
+        return repr(dict(self))
 
 
 @dataclass(frozen=True, slots=True)
@@ -151,7 +218,7 @@ class SpatialWorld:
     exposed as live views for the position and state roles.
     """
 
-    regions: dict[str, Polygon]
+    zones: dict[str, Zone]
     values: dict[tuple[str, str], Any]
     roles: dict[tuple[str, str], str]
     observations: list[LocationObservation]
@@ -164,8 +231,11 @@ class SpatialWorld:
         observations: list[LocationObservation] | None = None,
         values: dict[tuple[str, str], Any] | None = None,
         roles: dict[tuple[str, str], str] | None = None,
+        zones: dict[str, Zone] | None = None,
     ) -> None:
-        self.regions = dict(regions or {})
+        self.zones = dict(zones or {})
+        for name, spec in (regions or {}).items():
+            self.zones[name] = Zone(name, spec)
         self.values = dict(values or {})
         self.roles = dict(roles or {})
         self.observations = list(observations or [])
@@ -189,6 +259,17 @@ class SpatialWorld:
 
         self.roles[(subject, role)] = member
 
+    def member_for_zone(self, subject: str, zone: Zone) -> str:
+        """Return the member of ``subject`` that ``zone`` observes."""
+
+        if zone.member is not None:
+            return zone.member
+        return self.member_for_role(subject, POSITION_ROLE)
+
+    @property
+    def regions(self) -> MutableMapping:
+        return _SpecView(self, "point")
+
     @property
     def positions(self) -> MutableMapping:
         return _RoleView(self, POSITION_ROLE)
@@ -204,7 +285,7 @@ class SpatialWorld:
 
     def clone(self) -> "SpatialWorld":
         return SpatialWorld(
-            regions=dict(self.regions),
+            zones=dict(self.zones),
             values=dict(self.values),
             roles=dict(self.roles),
             observations=list(self.observations),
