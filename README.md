@@ -193,6 +193,15 @@ sides and rejects drift. `PulseFormal.Integrated` composes due-timer state
 updates, sampled crossings, pre-immediate monitor reconciliation, ordered
 immediate transitions, and multi-action execution; it also contains a
 well-formedness predicate and proof-checked same-event ordering regression.
+`PulseFormal.Conditions` mechanizes the conjunctive guard language over an
+abstract membership assignment. It proves that a single-atom condition flips
+exactly on the corresponding crossing, so conditions generalize the earlier
+crossing-driven lifecycle without changing it; that a condition not mentioning
+the sampled member cannot flip, which is what makes the runtime's restricted
+re-evaluation sound rather than an unchecked optimization; that any one false
+conjunct cancels the conjunction; and that a composite monitor's deadline runs
+from the sample completing it. Emission, within-sample cancellation ordering,
+and the immediate-rule pass are not mechanized for composites.
 The Lean and production Python executables independently run 32 combinations
 of three membership bits, an immediate-rule switch, and a dual-rule switch. The
 latter creates equal-deadline timers for two grounded subjects; declaration

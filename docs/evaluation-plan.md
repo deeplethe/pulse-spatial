@@ -41,6 +41,7 @@ must not be reported as evidence for another.
 | E13 | Official RDF source integrity and inventory audit | OGC `ogc-geosparql` tag `1.1.0-ghpages` | Executed | 55 Annex allocations are source-corroborated; 55/58/52 inventory differences are explicit, not treated as an ETS |
 | E14 | Same 7,396 Point/Polygon pairs and four predicates as E8 | PostgreSQL 18/PostGIS 3.6 | Executed | Zero-mismatch PULSE/Jena/PostGIS triangulation on one shared workload |
 | E15 | Lean post-parse compiler subset plus canonical IR for the paper listing | Lean 4.30.0 exporter + Python compiler | Executed | Conditional/local compiler lemmas for the mechanized subset; exact cross-implementation IR equality for one executable model |
+| E16 | Conjunctive guard algebra, joint clock frame property, composite monitor creation | Lean 4.30.0 over an abstract membership assignment | Executed | Conservativity of conditions over crossings, soundness of restricting re-evaluation to mentioning conditions, cancellation by any conjunct, exact composite deadline; no emission, ordering, or Python-refinement claim |
 
 ## Current E3 protocol
 
@@ -93,6 +94,11 @@ are excluded because the current language slice cannot represent them.
 - Report exact mismatch counts and samples, not only aggregate event counts.
 - Do not call E2 or E3 GeoSPARQL conformance tests.
 - Do not call E4 an OGC or GeoSPARQL conformance suite.
+- Describe E16 as an algebra and creation-lifecycle result over an abstract
+  membership assignment. It does not mechanize emission, within-sample
+  cancellation ordering, or the immediate-rule pass for composite guards, and
+  no theorem relates it to the Python runtime. Multi-signal behaviour in the
+  implementation rests on tests, not on this module.
 - Do not describe E9 or E15 as a proof of floating-point geometry, the complete
   parser/compiler, state-domain preservation, or arbitrary Python-runtime
   refinement. E15 checks conditional/local Lean compiler lemmas and one

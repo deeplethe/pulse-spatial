@@ -377,6 +377,30 @@ evaluated against that signal, is false — including when negated. Without this
 rule a subject with no position would satisfy `leaves(...)` and emit events for
 a signal that was never sampled.
 
+**Mechanization.** `PulseFormal.Conditions` checks this section in Lean 4.30.0
+against an abstract `Assignment : Id → Id → Bool`, so geometry stays opaque here
+exactly as it does in `PulseFormal.Core`. The module proves:
+
+- *conservativity* — `starts_positive_iff_enters` and
+  `starts_negated_iff_leaves` show a single-atom condition flips precisely on
+  the corresponding crossing, and `cancels_negated_iff_enters` gives the
+  cancellation direction;
+- *joint clock soundness* — `evalCondition_stable_of_not_mentions` shows a
+  condition not mentioning the sampled member keeps its value, and
+  `no_flip_of_not_mentions` and `startComposite_empty_of_not_mentions` lift
+  that to the lifecycle, which is what licenses restricting re-evaluation to
+  mentioning conditions rather than leaving it an unchecked optimization;
+- *cancellation and start obligations* — `cancels_of_atom_false` and
+  `starts_requires_every_atom`;
+- *lifecycle* — `startComposite_deadline_exact` fixes the deadline to the
+  sample that completed the conjunction, with `startComposite_guard_holds`,
+  `startComposite_future`, and `startComposite_length_le` alongside.
+
+The mechanization covers the condition algebra and monitor creation. It does
+not model emission, cancellation ordering within a sample, or the immediate
+rule pass, and no theorem relates it to the Python runtime; the Lean/Python
+trace bridge remains the Point-only 32-case grid.
+
 **Excluded.** Disjunction and nested negation are not in the guard language;
 only conjunctions of atoms are. A guard ranges over one process parameter, so
 no condition spans two subjects. Conditions are re-read once per sample, before
