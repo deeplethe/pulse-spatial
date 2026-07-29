@@ -119,6 +119,11 @@ jobs:
         run: |
           lake exe pulse_traces > /tmp/generated-integrated-traces.json
           diff -u generated-integrated-traces.json /tmp/generated-integrated-traces.json
+      - name: Verify generated multi-signal trace fixture
+        working-directory: formal/lean
+        run: |
+          lake exe pulse_signal_traces > /tmp/generated-signal-traces.json
+          diff -u generated-signal-traces.json /tmp/generated-signal-traces.json
 
   persistent-postgis:
     runs-on: ubuntu-latest

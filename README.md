@@ -202,6 +202,17 @@ re-evaluation sound rather than an unchecked optimization; that any one false
 conjunct cancels the conjunction; and that a composite monitor's deadline runs
 from the sample completing it. Emission, within-sample cancellation ordering,
 and the immediate-rule pass are not mechanized for composites.
+`PulseFormal.Signals` is the executable counterpart one level up: it runs the
+condition lifecycle directly on membership bits rather than on positions, which
+is the level at which conjunctive guards are defined. The Lean and Python
+kernels independently execute a 128-case two-signal grid varying the initial
+bits, which member each of two samples touches and to what value, and whether
+an immediate rule is present. Final state, live monitor count, and sustained
+emissions agree exactly; the grid produces six distinct observable outcomes, so
+the agreement is not vacuous. Its horizon deliberately stops before every timer
+drains, or the monitor count would be constant. Per-zone instantaneous
+crossings are a single-signal fact covered by the spatial grid below and are
+not re-derived there.
 The Lean and production Python executables independently run 32 combinations
 of three membership bits, an immediate-rule switch, and a dual-rule switch. The
 latter creates equal-deadline timers for two grounded subjects; declaration
@@ -276,7 +287,8 @@ budget. The 43,898.03 TPS exploratory completion peak is not SLO capacity. See t
 - `experiments/geosparql-external/` — Apache Jena external-system agreement
 - `experiments/ogc-geosparql-1.1/` — complete ATS inventory and class audit
 - `experiments/formal-properties/` — bounded exhaustive semantic checks
-- `experiments/lean-trace-bridge/` — finite Lean/Python observable-trace bridge
+- `experiments/lean-trace-bridge/` — finite Lean/Python observable-trace bridges,
+  spatial and multi-signal
 - `experiments/composition/` — three-path executable composition comparison
 - `experiments/statechart-comparison/` — matched Sismic fault-location study
 - `experiments/topology/` — Point/Polygon boundary differential corpus

@@ -49,10 +49,6 @@ inductive IntegratedOutcome where
   | ok (config : IntegratedConfig) (trace : List Event)
   | error (code : Error) (source : IntegratedConfig)
 
-def updateRuleState
-    (state : RuleState) (subject value : Id) : RuleState :=
-  fun candidate => if candidate = subject then value else state candidate
-
 def durationRuleFor : List DurationRule -> Id -> Option DurationRule
   | [], _ => none
   | rule :: rest, name =>

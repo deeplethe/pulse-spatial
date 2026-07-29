@@ -24,6 +24,11 @@ structure DurationRule where
 
 abbrev RuleState := Id → Id
 
+/-- Point update of one subject's state.  Shared by the position-based kernel in
+`Integrated` and the multi-signal kernel in `Signals`. -/
+def updateRuleState (state : RuleState) (subject value : Id) : RuleState :=
+  fun candidate => if candidate = subject then value else state candidate
+
 def opposite : EventKind → EventKind
   | .enters => .leaves
   | .leaves => .enters

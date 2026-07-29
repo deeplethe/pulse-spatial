@@ -52,6 +52,7 @@ pulse-spatial-postgis-slo = "pulse_spatial.experiments.postgis_concurrency:main_
 pulse-spatial-postgis-slo-evidence = "pulse_spatial.experiments.postgis_slo_evidence:main"
 pulse-spatial-statechart-comparison = "pulse_spatial.experiments.statechart_comparison:main"
 pulse-spatial-lean-trace-bridge = "pulse_spatial.experiments.lean_trace_bridge:main"
+pulse-spatial-signal-trace-bridge = "pulse_spatial.experiments.signal_trace_bridge:main"
 
 [project.optional-dependencies]
 validation = [
