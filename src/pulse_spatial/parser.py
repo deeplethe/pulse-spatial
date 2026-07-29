@@ -20,6 +20,7 @@ from .language import (
     Question,
     Reference,
     RegionDecl,
+    ZoneDecl,
     ScenarioDecl,
     SpatialQuestion,
     StateDecl,
@@ -260,6 +261,22 @@ class _Parser:
         self.expect("=")
         return RegionDecl(name, crs, self.geometry())
 
+    def zone(self) -> ZoneDecl:
+        name = self.identifier()
+        self.expect("over")
+        reference = self.reference()
+        self.expect("=")
+        self.expect("range")
+        self.expect("[")
+        minimum = self.number()
+        self.expect(",")
+        maximum = self.number()
+        self.expect("]")
+        unit = self.string() if self.accept("unit") else None
+        return ZoneDecl(
+            name, reference.owner, reference.member, float(minimum), float(maximum), unit
+        )
+
     def entity(self) -> EntityDecl:
         name = self.identifier()
         properties: list[PropertyDecl] = []
@@ -432,6 +449,7 @@ class _Parser:
         declarations: dict[str, list[object]] = {
             "crs": [],
             "region": [],
+            "zone": [],
             "entity": [],
             "instance": [],
             "observe": [],
@@ -442,6 +460,7 @@ class _Parser:
         parsers = {
             "crs": self.crs,
             "region": self.region,
+            "zone": self.zone,
             "entity": self.entity,
             "instance": self.instance,
             "observe": self.observation,
@@ -467,6 +486,7 @@ class _Parser:
             tuple(declarations["constraint"]),  # type: ignore[arg-type]
             tuple(declarations["process"]),  # type: ignore[arg-type]
             tuple(declarations["scenario"]),  # type: ignore[arg-type]
+            tuple(declarations["zone"]),  # type: ignore[arg-type]
         )
 
 

@@ -45,6 +45,22 @@ class RegionDecl:
 
 
 @dataclass(frozen=True, slots=True)
+class ZoneDecl:
+    """A named interval over one entity member.
+
+    ``region`` is the spatial spelling of the same idea; a zone names the
+    member it observes because a non-spatial entity may carry several.
+    """
+
+    name: str
+    entity: str
+    member: str
+    minimum: float
+    maximum: float
+    unit: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
 class PropertyDecl:
     name: str
     type_name: str
@@ -160,3 +176,4 @@ class ModelDocument:
     constraints: tuple[ConstraintDecl, ...]
     processes: tuple[ProcessDecl, ...]
     scenarios: tuple[ScenarioDecl, ...]
+    zones: tuple[ZoneDecl, ...] = ()

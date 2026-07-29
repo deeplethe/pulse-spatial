@@ -134,24 +134,24 @@ class GeofenceConstraint:
     def evaluate(self, world: "SpatialWorld") -> tuple[SpatialViolation, ...]:
         if self.while_state is not None and world.states.get(self.subject) != self.while_state:
             return ()
-        if self.subject not in world.positions:
+        # The constraint reads the member it was compiled against, which is the
+        # position member for a region and the observed member for a zone.
+        key = (self.subject, self.property_name)
+        if key not in world.values:
             return (
                 SpatialViolation(
                     self.name, self.subject, self.region, "asserted position is missing"
                 ),
             )
-        if self.region not in world.regions:
+        zone = world.zones.get(self.region)
+        if zone is None:
             return (
                 SpatialViolation(self.name, self.subject, self.region, "region is missing"),
             )
 
         if self.predicate not in {PREDICATE_INSIDE, PREDICATE_COVERED_BY}:
             raise ValueError(f"Unsupported spatial predicate: {self.predicate}")
-        if membership(
-            world.positions[self.subject],
-            world.regions[self.region],
-            self.predicate,
-        ):
+        if membership(world.values[key], zone.spec, self.predicate):
             return ()
         return (
             SpatialViolation(

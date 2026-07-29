@@ -134,5 +134,85 @@ class NumericMonitorTests(unittest.TestCase):
         self.assertEqual(runtime.pending_count, 1)
 
 
+MULTI_SIGNAL = """
+model M version "0.1"
+crs C = "http://www.opengis.net/def/crs/OGC/1.3/CRS84"
+region Z crs C = polygon [[0,0],[2,0],[2,2],[0,2],[0,0]]
+entity Shipment {
+  property position: Point crs C
+  property temperature: Decimal unit "Cel"
+  state condition oneof [Safe, AtRisk]
+}
+zone SafeRange over Shipment.temperature = range [2, 8] unit "Cel"
+instance batch: Shipment {
+  position = point(1, 1)
+  temperature = 5.4
+  condition = Safe
+}
+process SustainedExcursion(s: Shipment) {
+  when leaves(s.temperature, SafeRange) for 10 min
+  changes s.condition: Safe -> AtRisk
+}
+scenario Excursion {
+  assume batch.temperature == 9.3
+  run 20 min
+  ask coveredBy(batch.temperature, SafeRange)
+  ask batch.condition
+}
+"""
+
+
+def _compile(source: str):
+    from pulse_spatial.compiler import compile_pulse
+
+    return compile_pulse(source, "<test>")
+
+
+class NumericZoneLanguageTests(unittest.TestCase):
+    def test_a_numeric_zone_drives_a_sustained_transition(self):
+        model = _compile(MULTI_SIGNAL)
+        report = model.run_scenario("Excursion")
+        answers = {answer.question: answer.value for answer in report.answers}
+        self.assertIs(answers["coveredBy(batch.temperature, SafeRange)"], False)
+        self.assertEqual(answers["batch.condition"], "AtRisk")
+        kinds = [
+            getattr(event, "specification", None) for event in report.result.events
+        ]
+        self.assertIn("SustainedExcursion@batch", kinds)
+
+    def test_position_and_temperature_coexist_on_one_entity(self):
+        model = _compile(MULTI_SIGNAL)
+        self.assertEqual(model.world.values[("batch", "temperature")], 5.4)
+        self.assertEqual(model.world.positions["batch"].x, 1)
+        self.assertEqual(model.world.states["batch"], "Safe")
+
+    def test_zone_rejects_a_non_numeric_member(self):
+        from pulse_spatial.compiler import PulseModelError
+
+        source = MULTI_SIGNAL.replace(
+            "zone SafeRange over Shipment.temperature = range [2, 8] unit \"Cel\"",
+            "zone SafeRange over Shipment.position = range [2, 8]",
+        )
+        with self.assertRaisesRegex(PulseModelError, "requires a numeric member"):
+            _compile(source)
+
+    def test_zone_rejects_a_unit_that_contradicts_the_member(self):
+        from pulse_spatial.compiler import PulseModelError
+
+        source = MULTI_SIGNAL.replace('range [2, 8] unit "Cel"', 'range [2, 8] unit "K"')
+        with self.assertRaisesRegex(PulseModelError, "declares unit"):
+            _compile(source)
+
+    def test_guard_member_must_match_the_zone_member(self):
+        from pulse_spatial.compiler import PulseModelError
+
+        source = MULTI_SIGNAL.replace(
+            "when leaves(s.temperature, SafeRange)",
+            "when leaves(s.position, SafeRange)",
+        )
+        with self.assertRaisesRegex(PulseModelError, "but zone"):
+            _compile(source)
+
+
 if __name__ == "__main__":
     unittest.main()

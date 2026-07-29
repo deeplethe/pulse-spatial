@@ -7,6 +7,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Iterable, TypeVar
 
+from .domains import Interval, membership
 from .geometry import Point, Polygon, covered_by, within
 from .language import (
     Duration,
@@ -23,6 +24,7 @@ from .model import (
     POSITION_ROLE,
     STATE_ROLE,
     GeofenceConstraint,
+    Zone,
     LocationObservation,
     SpatialViolation,
     SpatialWorld,
@@ -41,10 +43,20 @@ class PulseModelError(ValueError):
     """Raised when a parsed PULSE-S document is not semantically valid."""
 
 
+#: Member types a numeric zone may observe.
+_NUMERIC_TYPES = frozenset({"Integer", "Decimal"})
+
+
 @dataclass(frozen=True, slots=True)
 class CompiledScenario:
     declaration: ScenarioDecl
+    #: Point assumptions only, preserved as the canonical-IR surface that the
+    #: Lean exporter is compared against.
     moves: tuple[tuple[str, Point], ...]
+    #: Every assumption as ``(subject, member, value)`` in declaration order.
+    #: This is what the runtime applies, so a mixed-domain scenario keeps the
+    #: declared ordering that a split by domain would lose.
+    actions: tuple[tuple[str, str, object], ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -147,8 +159,8 @@ class CompiledModel:
 
         horizon_seconds = _duration_seconds(scenario.declaration.run_for)
         events = list(runtime.advance_to(initial_time))
-        for subject, target in scenario.moves:
-            step = runtime.move_at(subject, target, initial_time)
+        for subject, member, target in scenario.actions:
+            step = runtime.update_at(subject, member, target, initial_time)
             events.extend(step.sustained)
             events.extend(step.instantaneous)
 
@@ -173,10 +185,16 @@ class CompiledModel:
 
     def _answer(self, question: Question, world: SpatialWorld) -> object:
         if isinstance(question, SpatialQuestion):
-            point = world.positions[question.reference.owner]
-            region = world.regions[question.region]
-            predicate = {"inside": within, "coveredBy": covered_by}[question.predicate]
-            return predicate(point, region)
+            reference = question.reference
+            zone = world.zones[question.region]
+            member = (
+                zone.member
+                if zone.member is not None
+                else world.member_for_role(reference.owner, POSITION_ROLE)
+            )
+            return membership(
+                world.values[(reference.owner, member)], zone.spec, question.predicate
+            )
 
         reference = question.reference
         entity = self.instance_entities[reference.owner]
@@ -184,7 +202,10 @@ class CompiledModel:
             return world.positions[reference.owner]
         if self.state_members.get(entity) == reference.member:
             return world.states[reference.owner]
-        return self.instance_values[(reference.owner, reference.member)]
+        key = (reference.owner, reference.member)
+        if key in world.values:
+            return world.values[key]
+        return self.instance_values[key]
 
 
 _Named = TypeVar("_Named")
@@ -293,6 +314,10 @@ def compile_document(document: ModelDocument) -> CompiledModel:
 
     entities = _index_unique(document.entities, "entity")
     entity_members = {name: _entity_members(entity) for name, entity in entities.items()}
+    zone_declarations = _index_unique(document.zones, "zone")
+    for name in zone_declarations:
+        if name in region_declarations:
+            raise PulseModelError(f"zone {name!r} collides with a region of that name")
     spatial_members: dict[str, str] = {}
     state_members: dict[str, str] = {}
     for entity_name, entity in entities.items():
@@ -344,9 +369,46 @@ def compile_document(document: ModelDocument) -> CompiledModel:
                 )
             state_members[entity_name] = state.name
 
+    # Numeric zones bind to a declared member, so unlike a region they are
+    # scoped to one entity and only apply to that entity's instances.
+    numeric_zones: dict[str, Zone] = {}
+    zone_entities: dict[str, str] = {}
+    for name, declaration in zone_declarations.items():
+        entity = entities.get(declaration.entity)
+        if entity is None:
+            raise PulseModelError(
+                f"zone {name!r} references unknown entity {declaration.entity!r}"
+            )
+        member = next(
+            (item for item in entity.properties if item.name == declaration.member),
+            None,
+        )
+        if member is None:
+            raise PulseModelError(
+                f"zone {name!r} references unknown member "
+                f"{declaration.entity}.{declaration.member}"
+            )
+        if member.type_name not in _NUMERIC_TYPES:
+            raise PulseModelError(
+                f"zone {name!r} requires a numeric member, but "
+                f"{declaration.entity}.{declaration.member} is {member.type_name}"
+            )
+        if declaration.unit is not None and member.unit != declaration.unit:
+            raise PulseModelError(
+                f"zone {name!r} declares unit {declaration.unit!r} but "
+                f"{declaration.entity}.{declaration.member} declares {member.unit!r}"
+            )
+        try:
+            interval = Interval(declaration.minimum, declaration.maximum, member.unit)
+        except ValueError as error:
+            raise PulseModelError(f"zone {name!r} is not a valid interval: {error}") from error
+        numeric_zones[name] = Zone(name, interval, member=declaration.member)
+        zone_entities[name] = declaration.entity
+
     instances = _index_unique(document.instances, "instance")
     instance_entities: dict[str, str] = {}
     instance_values: dict[tuple[str, str], object] = {}
+    scalar_values: dict[tuple[str, str], object] = {}
     positions: dict[str, Point] = {}
     states: dict[str, str] = {}
     for instance_name, instance in instances.items():
@@ -399,6 +461,9 @@ def compile_document(document: ModelDocument) -> CompiledModel:
                     value, member.type_name, f"{instance_name}.{member.name}"
                 )
                 instance_values[(instance_name, member.name)] = value
+                # Scalars are authoritative facts too: a zone over this member
+                # can only detect a crossing if the runtime holds its value.
+                scalar_values[(instance_name, member.name)] = value
         for state in entity.states:
             value = assignments[state.name]
             if not isinstance(value, str) or value not in state.values:
@@ -421,7 +486,12 @@ def compile_document(document: ModelDocument) -> CompiledModel:
             roles[(instance_name, STATE_ROLE)] = state_member
 
     world = SpatialWorld(
-        regions=regions, positions=positions, states=states, roles=roles
+        regions=regions,
+        positions=positions,
+        states=states,
+        roles=roles,
+        zones=dict(numeric_zones),
+        values=dict(scalar_values),
     )
     for observation in document.observations:
         entity_name = _require_instance_reference(
@@ -473,24 +543,38 @@ def compile_document(document: ModelDocument) -> CompiledModel:
         entity_name = _require_instance_reference(
             declaration.reference, instances, instance_entities, entity_members
         )
-        if spatial_members.get(entity_name) != declaration.reference.member:
-            raise PulseModelError(
-                f"constraint target {declaration.reference} is not a Point property"
-            )
-        if declaration.region not in regions:
-            raise PulseModelError(
-                f"constraint {name!r} references unknown region {declaration.region!r}"
-            )
         if declaration.predicate not in {"inside", "coveredBy"}:
             raise PulseModelError(
                 f"constraint {name!r} has unsupported predicate {declaration.predicate!r}"
             )
-        if (
-            world.positions[declaration.reference.owner].crs
-            != regions[declaration.region].crs
-        ):
+        if declaration.region in numeric_zones:
+            zone = numeric_zones[declaration.region]
+            if zone_entities[declaration.region] != entity_name:
+                raise PulseModelError(
+                    f"constraint {name!r} uses zone {declaration.region!r} declared "
+                    f"over {zone_entities[declaration.region]!r}, not {entity_name!r}"
+                )
+            if zone.member != declaration.reference.member:
+                raise PulseModelError(
+                    f"constraint {name!r} targets "
+                    f"{declaration.reference.member!r} but zone "
+                    f"{declaration.region!r} observes {zone.member!r}"
+                )
+        elif declaration.region in regions:
+            if spatial_members.get(entity_name) != declaration.reference.member:
+                raise PulseModelError(
+                    f"constraint target {declaration.reference} is not a Point property"
+                )
+            if (
+                world.positions[declaration.reference.owner].crs
+                != regions[declaration.region].crs
+            ):
+                raise PulseModelError(
+                    f"constraint {name!r} compares geometries in different CRSs"
+                )
+        else:
             raise PulseModelError(
-                f"constraint {name!r} compares geometries in different CRSs"
+                f"constraint {name!r} references unknown region {declaration.region!r}"
             )
         while_state = None
         if declaration.while_reference is not None:
@@ -536,21 +620,38 @@ def compile_document(document: ModelDocument) -> CompiledModel:
             raise PulseModelError(
                 f"process {name!r} guard must use parameter {declaration.parameter!r}"
             )
-        if spatial_members.get(declaration.entity) != declaration.guard_reference.member:
-            raise PulseModelError(f"process {name!r} guard is not a Point property")
-        if declaration.region not in regions:
+        if declaration.region in numeric_zones:
+            zone = numeric_zones[declaration.region]
+            if zone_entities[declaration.region] != declaration.entity:
+                raise PulseModelError(
+                    f"process {name!r} uses zone {declaration.region!r} declared over "
+                    f"{zone_entities[declaration.region]!r}, not {declaration.entity!r}"
+                )
+            if zone.member != declaration.guard_reference.member:
+                raise PulseModelError(
+                    f"process {name!r} guard observes "
+                    f"{declaration.guard_reference.member!r} but zone "
+                    f"{declaration.region!r} observes {zone.member!r}"
+                )
+        elif declaration.region in regions:
+            if (
+                spatial_members.get(declaration.entity)
+                != declaration.guard_reference.member
+            ):
+                raise PulseModelError(f"process {name!r} guard is not a Point property")
+            spatial_member = next(
+                member
+                for member in entities[declaration.entity].properties
+                if member.name == declaration.guard_reference.member
+            )
+            assert spatial_member.crs is not None
+            if crs_declarations[spatial_member.crs].iri != regions[declaration.region].crs:
+                raise PulseModelError(
+                    f"process {name!r} compares geometries in different CRSs"
+                )
+        else:
             raise PulseModelError(
                 f"process {name!r} references unknown region {declaration.region!r}"
-            )
-        spatial_member = next(
-            member
-            for member in entities[declaration.entity].properties
-            if member.name == declaration.guard_reference.member
-        )
-        assert spatial_member.crs is not None
-        if crs_declarations[spatial_member.crs].iri != regions[declaration.region].crs:
-            raise PulseModelError(
-                f"process {name!r} compares geometries in different CRSs"
             )
         transition = declaration.transition_reference
         if transition.owner != declaration.parameter:
@@ -581,33 +682,54 @@ def compile_document(document: ModelDocument) -> CompiledModel:
     scenarios: dict[str, CompiledScenario] = {}
     for name, declaration in scenario_declarations.items():
         moves: list[tuple[str, Point]] = []
+        actions: list[tuple[str, str, object]] = []
         for assumption in declaration.assumptions:
             entity_name = _require_instance_reference(
                 assumption.reference, instances, instance_entities, entity_members
             )
-            if spatial_members.get(entity_name) != assumption.reference.member:
-                raise PulseModelError(
-                    f"scenario {name!r} currently supports only Point assumptions"
-                )
-            if not isinstance(assumption.value, GeometryLiteral):
-                raise PulseModelError(
-                    f"scenario assumption {assumption.reference} requires a Point"
-                )
             member = next(
-                member
-                for member in entities[entity_name].properties
-                if member.name == assumption.reference.member
-            )
-            assert member.crs is not None
-            moves.append(
                 (
-                    assumption.reference.owner,
-                    _point(
-                        assumption.value,
-                        crs_declarations[member.crs].iri,
-                        f"scenario {name!r} assumption {assumption.reference}",
-                    ),
+                    item
+                    for item in entities[entity_name].properties
+                    if item.name == assumption.reference.member
+                ),
+                None,
+            )
+            if member is None:
+                raise PulseModelError(
+                    f"scenario {name!r} assumption {assumption.reference} is not a "
+                    f"property of {entity_name!r}"
                 )
+            if spatial_members.get(entity_name) == assumption.reference.member:
+                if not isinstance(assumption.value, GeometryLiteral):
+                    raise PulseModelError(
+                        f"scenario assumption {assumption.reference} requires a Point"
+                    )
+                assert member.crs is not None
+                point = _point(
+                    assumption.value,
+                    crs_declarations[member.crs].iri,
+                    f"scenario {name!r} assumption {assumption.reference}",
+                )
+                moves.append((assumption.reference.owner, point))
+                actions.append((assumption.reference.owner, member.name, point))
+                continue
+            if member.type_name not in _NUMERIC_TYPES:
+                raise PulseModelError(
+                    f"scenario {name!r} assumption {assumption.reference} targets "
+                    f"{member.type_name}, which no domain can sample"
+                )
+            if isinstance(assumption.value, GeometryLiteral):
+                raise PulseModelError(
+                    f"scenario assumption {assumption.reference} does not accept geometry"
+                )
+            _validate_scalar(
+                assumption.value,
+                member.type_name,
+                f"scenario {name!r} assumption {assumption.reference}",
+            )
+            actions.append(
+                (assumption.reference.owner, member.name, assumption.value)
             )
         for question in declaration.questions:
             entity_name = _require_instance_reference(
@@ -619,24 +741,39 @@ def compile_document(document: ModelDocument) -> CompiledModel:
                         f"scenario {name!r} has unsupported predicate "
                         f"{question.predicate!r}"
                     )
-                if spatial_members.get(entity_name) != question.reference.member:
-                    raise PulseModelError(
-                        f"scenario question {question} is not over a Point property"
-                    )
-                if question.region not in regions:
+                if question.region in numeric_zones:
+                    zone = numeric_zones[question.region]
+                    if zone_entities[question.region] != entity_name:
+                        raise PulseModelError(
+                            f"scenario question {question} uses zone "
+                            f"{question.region!r} declared over "
+                            f"{zone_entities[question.region]!r}, not {entity_name!r}"
+                        )
+                    if zone.member != question.reference.member:
+                        raise PulseModelError(
+                            f"scenario question {question} targets "
+                            f"{question.reference.member!r} but zone "
+                            f"{question.region!r} observes {zone.member!r}"
+                        )
+                elif question.region in regions:
+                    if spatial_members.get(entity_name) != question.reference.member:
+                        raise PulseModelError(
+                            f"scenario question {question} is not over a Point property"
+                        )
+                    if (
+                        world.positions[question.reference.owner].crs
+                        != regions[question.region].crs
+                    ):
+                        raise PulseModelError(
+                            f"scenario question {question} compares different CRSs"
+                        )
+                else:
                     raise PulseModelError(
                         f"scenario {name!r} references unknown region {question.region!r}"
                     )
-                if (
-                    world.positions[question.reference.owner].crs
-                    != regions[question.region].crs
-                ):
-                    raise PulseModelError(
-                        f"scenario question {question} compares different CRSs"
-                    )
             elif not isinstance(question, ValueQuestion):
                 raise PulseModelError(f"unsupported question in scenario {name!r}")
-        scenarios[name] = CompiledScenario(declaration, tuple(moves))
+        scenarios[name] = CompiledScenario(declaration, tuple(moves), tuple(actions))
 
     return CompiledModel(
         document,

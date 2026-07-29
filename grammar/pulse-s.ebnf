@@ -3,11 +3,18 @@
 model               = model_header, { declaration } ;
 model_header        = "model", identifier, "version", string ;
 
-declaration         = crs | region | entity | process | spatial_constraint
+declaration         = crs | region | zone | entity | process | spatial_constraint
                     | instance | observation | scenario ;
 
 crs                 = "crs", identifier, "=", string ;
 region              = "region", identifier, "crs", identifier, "=", polygon ;
+
+(* A zone names the member it observes, because an entity may carry several
+   signals.  A region is the spatial spelling of the same idea and applies to
+   whichever member holds the subject's position. *)
+zone                = "zone", identifier, "over", type_reference, "=",
+                      "range", "[", number, ",", number, "]",
+                      [ "unit", string ] ;
 
 entity              = "entity", identifier, "{", { entity_member }, "}" ;
 entity_member       = property | spatial_property | state ;
@@ -21,6 +28,8 @@ state               = "state", identifier, "oneof", "[", identifier,
 process             = "process", identifier, "(", parameter, ")", "{",
                       spatial_guard, transition, { transition }, "}" ;
 parameter           = identifier, ":", identifier ;
+(* The trailing identifier is a region or a zone; the guard reference must
+   observe the member that the named region or zone observes. *)
 spatial_guard       = "when", spatial_event, "(", reference, ",",
                       identifier, ")", [ "for", number, duration_unit ] ;
 spatial_event       = "enters" | "leaves" | "inside" | "coveredBy" ;
