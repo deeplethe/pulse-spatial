@@ -43,6 +43,7 @@ must not be reported as evidence for another.
 | E15 | Lean post-parse compiler subset plus canonical IR for the paper listing | Lean 4.30.0 exporter + Python compiler | Executed | Conditional/local compiler lemmas for the mechanized subset; exact cross-implementation IR equality for one executable model |
 | E16 | Conjunctive guard algebra, joint clock frame property, and the whole of one sample: monitor creation, emission, within-sample ordering, immediate pass | Lean 4.30.0 over an abstract membership assignment | Executed | Conservativity of conditions over crossings, soundness of restricting re-evaluation to mentioning conditions, cancellation by any conjunct, exact composite deadline, emission only after a reached deadline and at most once, mutual exclusion of start and cancel, and the pre-immediate state seen by monitor creation; the immediate fold is not characterized and no Python-refinement claim is made |
 | E17 | 128-case two-signal grid: final state, live monitor count, sustained emissions | Lean 4.30.0 `PulseFormal.Signals` executable kernel vs the production Python runtime | Executed | Exact observable agreement of the condition-driven lifecycle over the declared finite grid; not a refinement theorem and not a claim about instantaneous crossings |
+| E18 | All arrival permutations of fixed spatial and numeric streams under a bounded reorder buffer | The same samples fed to the runtime directly in event order | Executed | Arrival-order independence for conflict-free streams reordered within the declared lateness; no delivery, progress, throughput, or durability claim |
 
 ## Current E3 protocol
 
@@ -95,6 +96,11 @@ are excluded because the current language slice cannot represent them.
 - Report exact mismatch counts and samples, not only aggregate event counts.
 - Do not call E2 or E3 GeoSPARQL conformance tests.
 - Do not call E4 an OGC or GeoSPARQL conformance suite.
+- Report E18 as arrival-order independence only, over the exhaustively checked
+  permutations of the declared fixed streams. It says nothing about delivery,
+  progress, throughput, or restart durability, and it does not claim that late
+  samples are absorbed: they are refused by a declared policy. Never describe
+  the reorder buffer as making the runtime tolerant of arbitrary lateness.
 - Report E17 as finite observable agreement between two independent
   implementations, never as refinement. Its compared surface is final state,
   live monitor count, and sustained emissions; per-zone instantaneous crossings

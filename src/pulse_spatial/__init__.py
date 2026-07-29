@@ -62,6 +62,14 @@ from .runtime import (
     TemporalSpatialRuntime,
     TemporalStepResult,
 )
+from .streaming import (
+    LatePolicy,
+    LateSampleError,
+    Sample,
+    StreamConflictError,
+    StreamingRuntime,
+    StreamStats,
+)
 from .validation import (
     CrossViewValidation,
     ReferenceBackendUnavailable,
@@ -78,7 +86,13 @@ __all__ = [
     "Domain",
     "DomainError",
     "EventKind",
+    "LatePolicy",
+    "LateSampleError",
     "POSITION_ROLE",
+    "Sample",
+    "StreamConflictError",
+    "StreamStats",
+    "StreamingRuntime",
     "PREDICATE_COVERED_BY",
     "PREDICATE_INSIDE",
     "PointDomain",

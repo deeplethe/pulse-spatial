@@ -277,6 +277,28 @@ and 12,000 TPS is the first failed target under the 20 ms p99 and 0.1% skip
 budget. The 43,898.03 TPS exploratory completion peak is not SLO capacity. See the
 [`production-oriented concurrency protocol`](experiments/postgis/CONCURRENCY.md).
 
+## Out-of-order feeds
+
+The runtime refuses to move backwards because its determinism is defined over
+an ordered sample sequence. Real GPS and IoT feeds deliver out of order, so
+`pulse_spatial.streaming` separates arrival order from event order: a watermark
+and a bounded buffer restore event order before anything reaches the runtime,
+whose semantics are unchanged.
+
+For a conflict-free stream whose reordering stays inside the declared lateness
+bound, every arrival permutation produces the same released order, the same
+events, and the same final configuration as feeding the samples in event order.
+That is checked over all permutations of fixed spatial and numeric streams, not
+asserted.
+
+A sample below the watermark has missed its place and is handled by a declared
+policy — raise, or drop and count — rather than by silently reordering settled
+history. Two samples sharing subject, member, and instant are refused, because
+their relative order is exactly what arrival order would decide. Recomputing
+settled history to absorb a late sample is deliberately not supported: it would
+make the trace a function of delivery. The buffer is in-memory and makes no
+delivery, progress, or throughput claim.
+
 ## Repository map
 
 - `REPRODUCE.md` — top-level paper-to-command reproduction manifest
@@ -304,7 +326,8 @@ budget. The 43,898.03 TPS exploratory completion peak is not SLO capacity. See t
 - `external/ogc-geosparql-1.1/` — integrity-pinned official auxiliary RDF registers
 - `formal/lean/` — Lean 4 safety kernel and verified paper-subset compiler
 - `grammar/pulse-s.ebnf` — proposed PULSE-S surface syntax
-- `src/pulse_spatial/` — language, compiler, geometry, runtime, and projections
+- `src/pulse_spatial/` — language, compiler, geometry, runtime, streaming, and
+  projections
 - `examples/` — executable language examples
 - `tests/` — executable semantic contracts
 
@@ -313,14 +336,17 @@ budget. The 43,898.03 TPS exploratory completion peak is not SLO capacity. See t
 1. Extend the 32-case Python/Lean observable-trace correspondence to a generated
    well-typed surface corpus and prove rule-aware, declaration-ordered runtime
    refinement beyond the current bounded bridge.
-2. Add explicit accuracy regions and coordinate transformations.
-3. Add polygon holes, multipolygons, and explicit antimeridian handling.
-4. Project temporal events and intervals through an OWL-Time profile.
-5. Submit the GeoSPARQL profiles to an independent implementation test and
+2. Persist the reorder buffer and the runtime's pending monitors so a restart
+   resumes mid-stream instead of losing the window.
+3. Add explicit accuracy regions and coordinate transformations.
+4. Add polygon holes, multipolygons, and explicit antimeridian handling.
+5. Project temporal events and intervals through an OWL-Time profile, and
+   project derived events at all.
+6. Submit the GeoSPARQL profiles to an independent implementation test and
    replace the local H3 metric approximation with geodesic operations.
-6. Repeat the open-loop protocol on pinned bare-metal and cloud instances,
+7. Repeat the open-loop protocol on pinned bare-metal and cloud instances,
    then study connection pooling, partitioning, replicas, and failover.
-7. Expand beyond the supported Point/simple-Polygon standards profile without
+8. Expand beyond the supported Point/simple-Polygon standards profile without
    weakening the explicit non-conformance boundary.
 
 ## License

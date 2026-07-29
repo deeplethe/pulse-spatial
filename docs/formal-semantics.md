@@ -428,6 +428,47 @@ no condition spans two subjects. Conditions are re-read once per sample, before
 any immediate rule of that sample writes, so an immediate rule does not observe
 a condition change caused by an earlier immediate rule in the same sample.
 
+## 8c. Arrival order and event order
+
+The runtime refuses to move backwards, and that refusal is deliberate: its
+determinism is defined over an ordered sample sequence, so absorbing a sample
+older than the clock would make the trace depend on delivery. A real feed,
+however, delivers out of order, and refusing it outright makes the runtime
+unusable rather than careful.
+
+`pulse_spatial.streaming` separates the two orders. Samples may arrive in any
+order; a watermark and a bounded buffer restore event order before anything
+reaches the runtime, whose semantics are unchanged. Writing `L` for the allowed
+lateness and `H` for the greatest event time seen so far, the watermark is
+`H - L`, and a buffered sample is released once the watermark reaches its event
+time. Released samples are ordered by `(observed_at, subject, member)`, a key
+mentioning no arrival information.
+
+**Arrival-order independence.** For a conflict-free stream whose reordering
+stays within `L`, the released order, the emitted events, and the final
+configuration are the same for every arrival permutation, and equal to feeding
+the samples to the runtime directly in event order. This is checked
+exhaustively over all permutations of fixed streams, spatial and numeric, in
+`tests/test_streaming.py`.
+
+Two situations are refused rather than resolved, because neither has a
+deterministic answer:
+
+- a sample below the watermark has missed its place, and is handled by the
+  declared `LatePolicy` — `REJECT` raises, `DROP` discards and counts — rather
+  than silently reordering settled history;
+- two samples sharing subject, member, and instant conflict, since their
+  relative order is precisely what arrival order would decide. This is detected
+  at admission, so it is caught whether or not the twin has already been
+  consumed, and within the reordering window, beyond which a repeat is late
+  anyway.
+
+**Excluded.** Recomputing settled history to absorb a late sample is not
+supported and is not a gap to be filled later: it would make the trace a
+function of arrival order, which is the property this layer exists to remove.
+No progress guarantee, delivery guarantee, or throughput claim is made; the
+buffer is in-memory and does not survive a restart.
+
 ## 9. Claims intentionally excluded
 
 The core does not claim continuous trajectory intersection, automatic CRS
