@@ -7,6 +7,7 @@ from datetime import datetime, timedelta
 from enum import Enum
 from typing import Iterable
 
+from .conditions import Condition, crossing_condition
 from .domains import CROSSING_PREDICATE, domain_for_value, membership
 from .geometry import Point
 from .model import POSITION_ROLE, SpatialWorld
@@ -33,6 +34,10 @@ class GeofenceRule:
     from_state: str
     to_state: str
     minimum_duration_seconds: float | None = None
+    #: A conjunction over several signals.  When absent the rule stands for the
+    #: single-atom condition that ``kind`` and ``region`` already denote, which
+    #: is why omitting it reproduces the previous behaviour exactly.
+    condition: Condition | None = None
 
     def __post_init__(self) -> None:
         if (
@@ -89,6 +94,30 @@ class ScenarioResult:
     events: tuple[GeofenceEvent | SustainedGeofenceEvent, ...]
 
 
+def _condition_for(
+    world: SpatialWorld,
+    declared: Condition | None,
+    subject: str,
+    kind: EventKind,
+    region: str,
+) -> Condition:
+    """Return a rule's condition, deriving the legacy single-atom one if absent.
+
+    The derived condition observes whichever member holds the subject's
+    position, so a rule written before zones existed keeps its meaning.
+    """
+
+    if declared is not None:
+        return declared
+    zone = world.zones.get(region)
+    member = (
+        world.member_for_zone(subject, zone)
+        if zone is not None
+        else world.member_for_role(subject, POSITION_ROLE)
+    )
+    return crossing_condition(member, region, kind is EventKind.ENTERS)
+
+
 class SpatialRuntime:
     def __init__(
         self,
@@ -105,6 +134,9 @@ class SpatialRuntime:
             raise ValueError(
                 "Duration-qualified rules require TemporalSpatialRuntime"
             )
+
+    def condition_for_rule(self, rule: GeofenceRule) -> Condition:
+        return _condition_for(self.world, rule.condition, rule.subject, rule.kind, rule.region)
 
     def move(self, subject: str, target: Point) -> tuple[GeofenceEvent, ...]:
         """Update the subject's position role.  Kept for spatial callers."""
@@ -129,6 +161,19 @@ class SpatialRuntime:
         domain = domain_for_value(source)
         domain.require_compatible_update(subject, source, target)
 
+        # Condition values are read before the sample is committed, so that a
+        # flip is measured against the state this sample replaces.
+        affected = [
+            rule
+            for rule in self.rules
+            if rule.subject == subject
+            and self.condition_for_rule(rule).mentions(member)
+        ]
+        before = {
+            rule.name: self.condition_for_rule(rule).evaluate(self.world, subject)
+            for rule in affected
+        }
+
         events: list[GeofenceEvent] = []
         for zone_name, zone in self.world.zones.items():
             if self.world.member_for_zone(subject, zone) != member:
@@ -143,15 +188,16 @@ class SpatialRuntime:
                 events.append(GeofenceEvent(EventKind.LEAVES, subject, zone_name))
 
         self.world.values[(subject, member)] = target
-        for rule in self.rules:
+        # Every condition is re-read once, before any rule writes, matching the
+        # previous contract in which the triggering events were computed once.
+        after = {
+            rule.name: self.condition_for_rule(rule).evaluate(self.world, subject)
+            for rule in affected
+        }
+        for rule in affected:
             if self.world.states.get(rule.subject) != rule.from_state:
                 continue
-            if any(
-                event.kind is rule.kind
-                and event.subject == rule.subject
-                and event.region == rule.region
-                for event in events
-            ):
+            if not before[rule.name] and after[rule.name]:
                 self.world.states[rule.subject] = rule.to_state
         return tuple(events)
 
@@ -234,6 +280,24 @@ class TemporalSpatialRuntime:
         }
         self._rules_by_specification = rules_by_name
         self._pending: dict[str, _PendingSustainedEvent] = {}
+
+    def condition_for_rule(self, rule: GeofenceRule) -> Condition:
+        return _condition_for(
+            self.world, rule.condition, rule.subject, rule.kind, rule.region
+        )
+
+    def condition_for_specification(
+        self, specification: SustainedEventSpec
+    ) -> Condition:
+        rule = self._rules_by_specification.get(specification.name)
+        declared = rule.condition if rule is not None else None
+        return _condition_for(
+            self.world,
+            declared,
+            specification.subject,
+            specification.kind,
+            specification.region,
+        )
 
     def clone(self) -> "TemporalSpatialRuntime":
         """Return an isolated copy of the complete temporal configuration."""
@@ -336,52 +400,68 @@ class TemporalSpatialRuntime:
         if source is not None:
             domain_for_value(source).require_compatible_update(subject, source, target)
         sustained = self.advance_to(observed_at)
+
+        # Only conditions mentioning the sampled member can flip; every other
+        # signal holds its last value, so its conditions keep their truth.
+        watched = [
+            (specification, self.condition_for_specification(specification))
+            for specification in self.specifications
+            if specification.subject == subject
+        ]
+        watched = [item for item in watched if item[1].mentions(member)]
+        immediate = [
+            (rule, self.condition_for_rule(rule))
+            for rule in self.immediate_rules
+            if rule.subject == subject
+        ]
+        immediate = [item for item in immediate if item[1].mentions(member)]
+        before = {
+            specification.name: condition.evaluate(self.world, subject)
+            for specification, condition in watched
+        }
+        before_immediate = [
+            condition.evaluate(self.world, subject) for _, condition in immediate
+        ]
+
         # Detect and commit the sampled crossing without applying state rules.
         # Monitor eligibility is intentionally evaluated against the state at
         # the crossing, before any instantaneous rule triggered by the same
-        # event mutates it.  This ordering is part of the language contract.
+        # sample mutates it.  This ordering is part of the language contract.
         instantaneous = SpatialRuntime(
             self.world,
             declared_subjects=self.declared_subjects,
         ).update(subject, member, target)
-        for event in instantaneous:
-            cancelled = tuple(
-                name
-                for name, pending in self._pending.items()
-                if pending.specification.subject == event.subject
-                and pending.specification.region == event.region
-                and pending.specification.kind is not event.kind
+
+        after = {
+            specification.name: condition.evaluate(self.world, subject)
+            for specification, condition in watched
+        }
+        # Cancellation precedes creation, so a condition that flips false is
+        # never left holding a monitor from an earlier flip.
+        for specification, _ in watched:
+            if before[specification.name] and not after[specification.name]:
+                self._pending.pop(specification.name, None)
+        for specification, _ in watched:
+            if before[specification.name] or not after[specification.name]:
+                continue
+            rule = self._rules_by_specification.get(specification.name)
+            if rule is not None and self.world.states.get(rule.subject) != rule.from_state:
+                continue
+            self._pending[specification.name] = _PendingSustainedEvent(
+                specification,
+                observed_at,
+                rule,
             )
-            for name in cancelled:
-                del self._pending[name]
-            for specification in self.specifications:
-                if (
-                    specification.kind is not event.kind
-                    or specification.subject != event.subject
-                    or specification.region != event.region
-                ):
-                    continue
-                rule = self._rules_by_specification.get(specification.name)
-                if (
-                    rule is not None
-                    and self.world.states.get(rule.subject) != rule.from_state
-                ):
-                    continue
-                self._pending[specification.name] = _PendingSustainedEvent(
-                    specification,
-                    observed_at,
-                    rule,
-                )
-        # Instantaneous rules run only after monitor reconciliation.  Rules are
-        # applied in declaration order, so later guards observe earlier writes.
-        for rule in self.immediate_rules:
+
+        # Instantaneous rules run only after monitor reconciliation.  Their
+        # conditions are read once, before any of them writes, matching the
+        # previous contract in which the triggering events were computed once.
+        after_immediate = [
+            condition.evaluate(self.world, subject) for _, condition in immediate
+        ]
+        for position, (rule, _) in enumerate(immediate):
             if self.world.states.get(rule.subject) != rule.from_state:
                 continue
-            if any(
-                event.kind is rule.kind
-                and event.subject == rule.subject
-                and event.region == rule.region
-                for event in instantaneous
-            ):
+            if not before_immediate[position] and after_immediate[position]:
                 self.world.states[rule.subject] = rule.to_state
         return TemporalStepResult(observed_at, instantaneous, sustained)
