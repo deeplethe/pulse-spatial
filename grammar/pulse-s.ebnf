@@ -30,10 +30,16 @@ state               = "state", identifier, "oneof", "[", identifier,
 process             = "process", identifier, "(", parameter, ")", "{",
                       spatial_guard, transition, { transition }, "}" ;
 parameter           = identifier, ":", identifier ;
-(* The trailing identifier is a region or a zone; the guard reference must
-   observe the member that the named region or zone observes. *)
-spatial_guard       = "when", spatial_event, "(", reference, ",",
-                      identifier, ")", [ "for", number, duration_unit ] ;
+(* The trailing identifier is a region or a zone; each term's reference must
+   observe the member that the named region or zone observes.  Further
+   conjuncts may observe other signals of the same parameter, and the rule
+   triggers when the whole conjunction becomes true.  `leaves` is the negation
+   of `enters`, so one vocabulary covers the crossing that starts a monitor and
+   the condition that sustains it. *)
+spatial_guard       = "when", guard_term, { "and", guard_term },
+                      [ "for", number, duration_unit ] ;
+guard_term          = guard_predicate, "(", reference, ",", identifier, ")" ;
+guard_predicate     = "enters" | "leaves" | "inside" | "coveredBy" ;
 spatial_event       = "enters" | "leaves" | "inside" | "coveredBy" ;
 transition          = "changes", reference, ":", identifier, "->", identifier ;
 

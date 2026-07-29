@@ -341,6 +341,48 @@ transition, monitor, and paper-subset compilation disciplines; it is not a
 mechanized proof of the floating-point geometry kernel or full-language
 refinement.
 
+## 8b. Conditions and the joint clock
+
+A duration-qualified rule denotes a condition with a lifetime rather than an
+event to be matched. Write `m(x, Z)` for the membership bit of signal `x` in
+zone `Z`. Then:
+
+- `enters(x, Z)` denotes the atom `m(x, Z)`;
+- `leaves(x, Z)` denotes its negation.
+
+A guard is a conjunction of such atoms. A monitor starts when the conjunction
+flips false to true and is cancelled when it flips true to false. For a
+single-atom guard this coincides exactly with the crossing that previously
+drove the monitor directly, so the generalization is conservative; the
+implementation is checked against that claim rather than assuming it.
+
+**Joint clock.** Signals are sampled independently. Each holds its last value
+between its own samples, so a configuration assigns every `(subject, member)`
+its most recent value. A condition is re-evaluated whenever any signal it
+mentions is sampled, against the new value of that signal and the held values
+of the others. Only conditions mentioning the sampled member can flip, so the
+re-evaluation is restricted to those, and the restriction is sound precisely
+because the remaining atoms read unchanged values.
+
+Two consequences are observable and intended:
+
+1. With `leaves(p, Z) and leaves(t, R)`, the monitor starts at the sample of
+   whichever signal completes the conjunction, and the deadline is measured
+   from that sample rather than from the earlier one.
+2. Either signal recovering cancels the monitor, because either flips the
+   conjunction to false.
+
+**Undefined atoms.** An atom whose signal has no value, or whose zone cannot be
+evaluated against that signal, is false — including when negated. Without this
+rule a subject with no position would satisfy `leaves(...)` and emit events for
+a signal that was never sampled.
+
+**Excluded.** Disjunction and nested negation are not in the guard language;
+only conjunctions of atoms are. A guard ranges over one process parameter, so
+no condition spans two subjects. Conditions are re-read once per sample, before
+any immediate rule of that sample writes, so an immediate rule does not observe
+a condition change caused by an earlier immediate rule in the same sample.
+
 ## 9. Claims intentionally excluded
 
 The core does not claim continuous trajectory intersection, automatic CRS

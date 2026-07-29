@@ -7,7 +7,14 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Iterable, TypeVar
 
-from .domains import Interval, ValueSet, membership
+from .conditions import Atom, Condition
+from .domains import (
+    PREDICATE_COVERED_BY,
+    PREDICATE_INSIDE,
+    Interval,
+    ValueSet,
+    membership,
+)
 from .geometry import Point, Polygon, covered_by, within
 from .language import (
     Duration,
@@ -628,6 +635,62 @@ def compile_document(document: ModelDocument) -> CompiledModel:
             )
         )
 
+    #: How a guard term's keyword maps onto a membership atom.  `leaves` is the
+    #: negation of `enters`, which is why one vocabulary covers both the
+    #: crossing that starts a monitor and the condition that sustains it.
+    guard_atoms = {
+        "enters": (PREDICATE_COVERED_BY, False),
+        "leaves": (PREDICATE_COVERED_BY, True),
+        "coveredBy": (PREDICATE_COVERED_BY, False),
+        "inside": (PREDICATE_INSIDE, False),
+    }
+
+    def _guard_atom(
+        keyword: str,
+        reference: Reference,
+        region_name: str,
+        entity_name: str,
+        context: str,
+        owner: str,
+    ) -> Atom:
+        # `owner` names the process itself.  Diagnostics that were phrased
+        # against the process before guards could have several terms keep that
+        # phrasing, because recorded fault-location evidence quotes them.
+        if keyword not in guard_atoms:
+            raise PulseModelError(f"{context} uses unsupported term {keyword!r}")
+        predicate, negated = guard_atoms[keyword]
+        if region_name in numeric_zones:
+            zone = numeric_zones[region_name]
+            if zone_entities[region_name] != entity_name:
+                raise PulseModelError(
+                    f"{context} uses zone {region_name!r} declared over "
+                    f"{zone_entities[region_name]!r}, not {entity_name!r}"
+                )
+            if zone.member != reference.member:
+                raise PulseModelError(
+                    f"{context} observes {reference.member!r} but zone "
+                    f"{region_name!r} observes {zone.member!r}"
+                )
+            if predicate not in zone.domain.supported_predicates():
+                raise PulseModelError(
+                    f"{context} uses predicate {predicate!r}, which domain "
+                    f"{zone.domain.name!r} does not support"
+                )
+            return Atom(reference.member, region_name, predicate, negated)
+        if region_name not in regions:
+            raise PulseModelError(f"{owner} references unknown region {region_name!r}")
+        if spatial_members.get(entity_name) != reference.member:
+            raise PulseModelError(f"{context} is not a Point property")
+        spatial_member = next(
+            item
+            for item in entities[entity_name].properties
+            if item.name == reference.member
+        )
+        assert spatial_member.crs is not None
+        if crs_declarations[spatial_member.crs].iri != regions[region_name].crs:
+            raise PulseModelError(f"{owner} compares geometries in different CRSs")
+        return Atom(reference.member, region_name, predicate, negated)
+
     process_declarations = _index_unique(document.processes, "process")
     rules: list[GeofenceRule] = []
     for name, declaration in process_declarations.items():
@@ -643,39 +706,33 @@ def compile_document(document: ModelDocument) -> CompiledModel:
             raise PulseModelError(
                 f"process {name!r} guard must use parameter {declaration.parameter!r}"
             )
-        if declaration.region in numeric_zones:
-            zone = numeric_zones[declaration.region]
-            if zone_entities[declaration.region] != declaration.entity:
-                raise PulseModelError(
-                    f"process {name!r} uses zone {declaration.region!r} declared over "
-                    f"{zone_entities[declaration.region]!r}, not {declaration.entity!r}"
-                )
-            if zone.member != declaration.guard_reference.member:
-                raise PulseModelError(
-                    f"process {name!r} guard observes "
-                    f"{declaration.guard_reference.member!r} but zone "
-                    f"{declaration.region!r} observes {zone.member!r}"
-                )
-        elif declaration.region in regions:
-            if (
-                spatial_members.get(declaration.entity)
-                != declaration.guard_reference.member
-            ):
-                raise PulseModelError(f"process {name!r} guard is not a Point property")
-            spatial_member = next(
-                member
-                for member in entities[declaration.entity].properties
-                if member.name == declaration.guard_reference.member
+        atoms = [
+            _guard_atom(
+                declaration.event,
+                declaration.guard_reference,
+                declaration.region,
+                declaration.entity,
+                f"process {name!r} guard",
+                f"process {name!r}",
             )
-            assert spatial_member.crs is not None
-            if crs_declarations[spatial_member.crs].iri != regions[declaration.region].crs:
+        ]
+        for position, term in enumerate(declaration.extra_terms, 2):
+            if term.reference.owner != declaration.parameter:
                 raise PulseModelError(
-                    f"process {name!r} compares geometries in different CRSs"
+                    f"process {name!r} guard term {position} must use parameter "
+                    f"{declaration.parameter!r}"
                 )
-        else:
-            raise PulseModelError(
-                f"process {name!r} references unknown region {declaration.region!r}"
+            atoms.append(
+                _guard_atom(
+                    term.predicate,
+                    term.reference,
+                    term.region,
+                    declaration.entity,
+                    f"process {name!r} guard term {position}",
+                    f"process {name!r} guard term {position}",
+                )
             )
+        condition = Condition(tuple(atoms))
         transition = declaration.transition_reference
         if transition.owner != declaration.parameter:
             raise PulseModelError(
@@ -698,6 +755,7 @@ def compile_document(document: ModelDocument) -> CompiledModel:
                         declaration.from_state,
                         declaration.to_state,
                         _duration_seconds(declaration.duration),
+                        condition,
                     )
                 )
 

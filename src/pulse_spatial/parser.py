@@ -19,6 +19,7 @@ from .language import (
     PropertyDecl,
     Question,
     Reference,
+    GuardTerm,
     RegionDecl,
     ZoneDecl,
     ScenarioDecl,
@@ -400,6 +401,17 @@ class _Parser:
         self.expect(",")
         region = self.identifier()
         self.expect(")")
+        # Further conjuncts observe other signals of the same parameter.  The
+        # rule triggers when the whole conjunction becomes true.
+        extra_terms: list[GuardTerm] = []
+        while self.accept("and"):
+            predicate = self.identifier()
+            self.expect("(")
+            term_reference = self.reference()
+            self.expect(",")
+            term_region = self.identifier()
+            self.expect(")")
+            extra_terms.append(GuardTerm(predicate, term_reference, term_region))
         duration = self.duration() if self.accept("for") else None
         self.expect("changes")
         transition_reference = self.reference()
@@ -419,6 +431,7 @@ class _Parser:
             transition_reference,
             from_state,
             to_state,
+            tuple(extra_terms),
         )
 
     def question(self) -> Question:

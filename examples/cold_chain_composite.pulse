@@ -1,0 +1,56 @@
+// The rule a cold chain actually needs: neither signal alone is a breach.
+//
+// Leaving the cold zone is routine during a transfer, and a warm reading is
+// routine while the doors are open at a depot. Together, sustained for ten
+// minutes, they are an excursion. Expressing that needs one guard over two
+// domains, and the monitor must start when the conjunction becomes true and be
+// cancelled when either signal recovers.
+model ColdChainComposite version "0.1"
+
+crs C = "http://www.opengis.net/def/crs/OGC/1.3/CRS84"
+
+region ColdZone crs C = polygon [
+  [121.49, 31.19],
+  [121.51, 31.19],
+  [121.51, 31.21],
+  [121.49, 31.21],
+  [121.49, 31.19]
+]
+
+entity Shipment {
+  property position: Point crs C
+  property temperature: Decimal unit "Cel"
+  state condition oneof [Safe, AtRisk]
+}
+
+zone SafeRange over Shipment.temperature = range [2, 8] unit "Cel"
+
+instance batch: Shipment {
+  position = point(121.50, 31.20)
+  temperature = 5.4
+  condition = Safe
+}
+
+process ThermalBreach(s: Shipment) {
+  when leaves(s.position, ColdZone) and leaves(s.temperature, SafeRange) for 10 min
+  changes s.condition: Safe -> AtRisk
+}
+
+scenario OutsideAndWarm {
+  assume batch.position == point(121.60, 31.30)
+  assume batch.temperature == 9.3
+  run 20 min
+  ask batch.condition
+}
+
+scenario OutsideButCold {
+  assume batch.position == point(121.60, 31.30)
+  run 20 min
+  ask batch.condition
+}
+
+scenario WarmButInside {
+  assume batch.temperature == 9.3
+  run 20 min
+  ask batch.condition
+}

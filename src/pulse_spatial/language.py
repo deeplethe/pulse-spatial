@@ -119,6 +119,15 @@ class ConstraintDecl:
 
 
 @dataclass(frozen=True, slots=True)
+class GuardTerm:
+    """One further conjunct of a process guard."""
+
+    predicate: str
+    reference: Reference
+    region: str
+
+
+@dataclass(frozen=True, slots=True)
 class ProcessDecl:
     name: str
     parameter: str
@@ -130,6 +139,9 @@ class ProcessDecl:
     transition_reference: Reference
     from_state: str
     to_state: str
+    #: Conjuncts beyond the first.  The rule triggers when the conjunction of
+    #: every term becomes true.
+    extra_terms: tuple[GuardTerm, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
