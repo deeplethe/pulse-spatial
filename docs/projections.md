@@ -87,10 +87,23 @@ A spatial region keeps its GeoSPARQL projection and is not duplicated as a
 `pulse:Zone`. Positions and states likewise keep `geo:asWKT` and `pulse:state`
 and are not repeated as generic signals.
 
-Consumers should treat the PULSE-native terms as PULSE-specific. Aligning
-`pulse:unit` with QUDT and projecting derived events through an event or
-OWL-Time profile are both open; today no derived `enters`, `leaves`, or
-sustained event is projected at all.
+## Derived events
+
+Everything above is an input: asserted geometry, the evidence behind it, the
+obligations over it. The events a run derives are what PULSE uniquely computes,
+and `project_events` carries them out.
+
+A sustained event has a beginning and an end by construction -- its condition
+began holding at one instant and its deadline was reached at another, and the
+runtime records both -- so it projects as an OWL-Time `time:Interval` with
+`time:hasBeginning` and `time:hasEnd`, rather than as a PULSE invention. Its
+emission instant and duration stay PULSE-native, since neither is part of the
+interval. An instantaneous crossing carries a `time:Instant`.
+
+`events_as_jsonl` is the plainest alternative: one JSON object per event, no
+dependency, appendable to a file.
+
+Aligning `pulse:unit` with QUDT is still open.
 
 ## Portability boundary
 

@@ -25,6 +25,7 @@ _GEOF = "http://www.opengis.net/def/function/geosparql/"
 _PULSE = "https://w3id.org/pulse-spatial/vocab#"
 _SH = "http://www.w3.org/ns/shacl#"
 _SOSA = "http://www.w3.org/ns/sosa/"
+_TIME = "http://www.w3.org/2006/time#"
 _XSD = "http://www.w3.org/2001/XMLSchema#"
 
 
@@ -310,6 +311,126 @@ def _signal_blocks(world: SpatialWorld, base_iri: str) -> list[str]:
             )
         )
     return blocks
+
+
+def project_events(events: Iterable[object], base_iri: str = DEFAULT_BASE_IRI) -> str:
+    """Project derived events, which no view previously carried.
+
+    Everything else the projection emits is an input: asserted geometry, the
+    evidence behind it, the obligations over it. The events a run derives are
+    what PULSE uniquely computes, and until now they left the model only as
+    Python objects.
+
+    A sustained event has a beginning and an end by construction -- it started
+    when its condition began holding and became effective when the deadline was
+    reached -- so it projects as an OWL-Time interval rather than as a PULSE
+    invention. An instantaneous crossing is a `time:Instant`.
+    """
+
+    _validate_base_iri(base_iri)
+    prefixes = (
+        f"@prefix pulse: <{_PULSE}> .\n"
+        f"@prefix time: <{_TIME}> .\n"
+        f"@prefix xsd: <{_XSD}> .\n"
+    )
+    blocks: list[str] = []
+    for position, event in enumerate(events, 1):
+        event_iri = _iri(base_iri, "event", f"{position:04d}")
+        subject_iri = _iri(base_iri, "instance", str(event.subject))
+        zone_iri = _iri(base_iri, "zone", str(event.region))
+        kind = getattr(event.kind, "value", str(event.kind))
+        if not hasattr(event, "specification"):
+            instant_iri = f"{event_iri}/at"
+            blocks.append(
+                _block(
+                    event_iri,
+                    (
+                        "a pulse:Crossing",
+                        f"pulse:kind {_string(kind)}",
+                        f"pulse:subject <{subject_iri}>",
+                        f"pulse:zone <{zone_iri}>",
+                        f"time:hasTime <{instant_iri}>",
+                    ),
+                )
+            )
+            continue
+        interval_iri = f"{event_iri}/interval"
+        beginning_iri = f"{interval_iri}/beginning"
+        end_iri = f"{interval_iri}/end"
+        blocks.append(
+            _block(
+                event_iri,
+                (
+                    "a pulse:SustainedEvent",
+                    f"pulse:specification {_string(str(event.specification))}",
+                    f"pulse:kind {_string(kind)}",
+                    f"pulse:subject <{subject_iri}>",
+                    f"pulse:zone <{zone_iri}>",
+                    f"time:hasTime <{interval_iri}>",
+                    f"pulse:emittedAt {_string(event.emitted_at.isoformat())}"
+                    "^^xsd:dateTime",
+                    f'pulse:durationSeconds "{_number(event.duration_seconds)}"'
+                    "^^xsd:decimal",
+                ),
+            )
+            + _block(
+                interval_iri,
+                (
+                    "a time:Interval",
+                    f"time:hasBeginning <{beginning_iri}>",
+                    f"time:hasEnd <{end_iri}>",
+                ),
+            )
+            + _block(
+                beginning_iri,
+                (
+                    "a time:Instant",
+                    f"time:inXSDDateTimeStamp "
+                    f"{_string(event.started_at.isoformat())}^^xsd:dateTime",
+                ),
+            )
+            + _block(
+                end_iri,
+                (
+                    "a time:Instant",
+                    f"time:inXSDDateTimeStamp "
+                    f"{_string(event.effective_at.isoformat())}^^xsd:dateTime",
+                ),
+            )
+        )
+    return f"{prefixes}\n" + "\n".join(blocks)
+
+
+def events_as_jsonl(events: Iterable[object]) -> str:
+    """Derived events as one JSON object per line.
+
+    The plainest possible egress: no dependency, appendable to a file, readable
+    by anything that consumes a log. Times are ISO 8601 with an offset, as they
+    are everywhere else.
+    """
+
+    lines = []
+    for event in events:
+        record: dict[str, object] = {
+            "kind": getattr(event.kind, "value", str(event.kind)),
+            "subject": event.subject,
+            "zone": event.region,
+        }
+        if hasattr(event, "specification"):
+            record.update(
+                {
+                    "type": "sustained",
+                    "specification": event.specification,
+                    "startedAt": event.started_at.isoformat(),
+                    "effectiveAt": event.effective_at.isoformat(),
+                    "emittedAt": event.emitted_at.isoformat(),
+                    "durationSeconds": event.duration_seconds,
+                }
+            )
+        else:
+            record["type"] = "crossing"
+        lines.append(json.dumps(record, sort_keys=True))
+    return "".join(line + "\n" for line in lines)
 
 
 def project_data_graph(
