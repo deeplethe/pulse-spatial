@@ -111,6 +111,111 @@ the rule, not decoration: several rules are only meaningful inside one context.
 
 ---
 
+---
+
+## Annotation
+
+Added after a second collection pass, before any encoding. Annotations are
+sourced wherever a source states them; where none was found the cell says so
+rather than carrying a guess. **`?` marks an annotation that needs domain
+verification** — an unsourced cell is a question, not a finding.
+
+`Agg` classifies what the rule aggregates, because that is what decides whether
+PULSE can express it without a new mechanism:
+
+- **none** — reads a current value; expressible today
+- **rate** — change between consecutive samples; expressible today via `rate`
+- **const** — count, max, min, or "did it ever" over a window; piecewise
+  constant, so it can reuse the deadline mechanism without a tick
+- **linear** — average or integral over a window; piecewise linear, so a
+  crossing has to be solved for. Outside the current design.
+
+`Win` is the window: none, count-based (last N samples), or time-based.
+
+| # | Duration | Agg | Win | Source for the annotation |
+|---|---|---|---|---|
+| A1 | ? | rate | none | Rate is inherent in "penetration rate"; no duration found |
+| A2 | ? | rate | ? | "Increased" implies a trend; no threshold or window found |
+| A3 | ? | none | none | Threshold sourced (10 bbl conventional, 3–5 bbl advanced); duration not |
+| A4 | ? | none | none | Comparison of two live signals; no duration found |
+| A5 | **5 min** | none | none | "Pumps off for 5 minutes, watch for wellbore flow" |
+| A6 | ? | rate | ? | "Sharp increase" implies a rate; unquantified |
+| A7 | ? | none | none | D-exponent is computed per interval, not windowed |
+| A8 | ? | none | none | Connection and trip gas are per-event readings |
+| A9 | — | — | — | Cuttings shape is not a sampled signal; outside any runtime |
+| A10 | ? | rate | ? | "with depth" is a trend against depth, not time |
+| B1 | ? | const | time | Fill volume against expected displacement; accumulates |
+| B2 | ? | const | time | Trip tank totalises |
+| B3 | ? | none | none | Per-event reading during bottoms-up |
+| C1 | ? | rate | ? | "Sudden increase"; "erratic" implies variance, unquantified |
+| C2 | ? | none | none | Overpull is a difference from expected string weight |
+| C3 | ? | none | none | Cross-object; no duration found |
+| C4 | ? | none | none | Absence of motion |
+| C5 | ? | none | none | Scoped to connections and post-survey |
+| D1 | none | none | none | Alarm "when the concentration reaches ten ppm" — instantaneous |
+| D2 | none | none | none | Action levels are concentrations, not exposures |
+| D3 | none | none | none | Three hazard bands are concentration bands |
+| D4 | — | — | — | A siting requirement, not an executable rule |
+| E1 | ? | none | none | Instantaneous comparison against two varying bounds |
+| E2 | ? | none | none | As E1 |
+
+### Rules added by the second pass
+
+Occupational exposure limits were missing from the first collection, and they
+are the most standard rule shape in industrial safety.
+
+| # | Rule as stated by the source | Ctx | Duration | Agg | Win |
+|---|---|---|---|---|---|
+| D5 | ACGIH TLV for H2S: 1 ppm as an 8-hour time-weighted average | any | — | **linear** | time, 8 h |
+| D6 | ACGIH STEL for H2S: 5 ppm, "the maximum concentration workers can be exposed to for 15 minutes" | any | — | **linear** | time, 15 min |
+| D7 | OSHA PEL for H2S: 20 ppm as an 8-hour time-weighted average | any | — | **linear** | time, 8 h |
+| A11 | A flow check is at least 15 minutes, typically 10–15 and up to 30 depending on mud type and formation permeability | on a warning sign | 10–15 min | none | none |
+| A12 | On a positive kick indicator the well is shut in immediately, without a flow check | on a positive indicator | none | none | none |
+
+A11 and A12 together are a distinction the domain draws and PULSE already has:
+a warning sign starts a timed check, a positive indicator acts at once. That is
+the difference between a duration-qualified rule and an immediate one.
+
+### What the annotation changes
+
+Three findings, and the third reverses a decision.
+
+1. **Most rules need no aggregate.** Fourteen of the first collection read a
+   current value or a rate, both expressible today.
+2. **Two are not signals at all.** A9 (cuttings shape) and D4 (sensor siting)
+   are outside any sampled-signal runtime, and should be recorded as such rather
+   than counted as expressiveness failures.
+3. **Time-weighted averages are the standard form of an exposure limit, and
+   they are the case the design excludes.** `docs/derived-signals-design.md`
+   sequenced piecewise-constant aggregates first and deferred averages, on the
+   reasoning that counts avoid an arbitrary tick. The collected rules do not
+   support that order: no count-based rule was found in public material, while
+   TWA and STEL appear in every occupational limit. The searched evidence says
+   averages matter more than counts, which is the opposite of the plan.
+
+That reordering is exactly what a rule collection is for, and it is not a
+conclusion this study is entitled to draw from three web searches. **It needs
+verification before it moves the roadmap.**
+
+### Sources for the annotation
+
+- Flow check duration and the warning-sign/positive-indicator split:
+  <https://www.drillingmanual.com/flow-check-definition-procedure/>,
+  <https://www.rigworker.com/procedures/flow-checks.html>,
+  <https://learn-well-control.com/how-to-react-to-a-warning-sign/>
+- H2S exposure limits: <https://www.osha.gov/hydrogen-sulfide/standards>,
+  <https://www.safeopedia.com/definition/678/h2s-exposure-limits>,
+  <https://www.cdc.gov/niosh/chemicals/pel88/pell-pages/7783-06.html>
+- Pit gain detection thresholds:
+  <https://www.bsee.gov/sites/bsee.gov/files/research-reports/5023aa.pdf>
+
+A search for count-based rules — "N consecutive increases", "N events in a
+shift" — returned no usable material. That absence is recorded because it is
+what reorders the roadmap, and an absence found by three searches is weak
+evidence either way.
+
+---
+
 ## What screening needs from you
 
 1. **Correct or delete wrong rules.** Anything that misstates practice should go
@@ -119,10 +224,15 @@ the rule, not decoration: several rules are only meaningful inside one context.
    stuck pipe because those dominate public training material. Rules you have
    actually seen fire — from daily reports, incident reviews, or an operator's
    own alarm configuration — are worth more than anything here.
-3. **Mark which ones carry a real duration.** Sources rarely state one, but
-   practice usually does ("sustained for N minutes"), and the duration is where
-   PULSE's contract is most specific.
-4. **Do not remove rules for being hard to encode.** That is the study.
+3. **Fill the `?` durations.** Sources rarely state one, practice usually does,
+   and the duration is where PULSE's contract is most specific. Every `?` in the
+   annotation table is a question for you.
+4. **Confirm or refute the count-versus-average finding.** The annotation claims
+   time-weighted averages matter and counts do not, on the strength of three
+   searches and one absence. If you have seen count-based rules in practice —
+   "three excursions in a shift", "N consecutive increases" — that claim is
+   wrong and the roadmap should not move.
+5. **Do not remove rules for being hard to encode.** That is the study.
 
 ## Protocol once screened
 
