@@ -1,21 +1,91 @@
-# PULSE spatiotemporal research
+# PULSE
 
-This repository incubates first-class time and space semantics for PULSE 1.0.
-The PULSE-S name identifies the spatial implementation module; it is not
-intended to become a separate language. The work studies how one
-spatiotemporal proposition can be treated differently when it is asserted,
-observed, normative, or hypothetical, and how topological and temporal changes
-can drive deterministic process transitions.
+PULSE is an ontology modeling language whose models execute.
 
-This repository extends the PULSE v0.1 line and is the executable artifact for
-the current spatiotemporal contract paper. It is a pre-alpha research workspace,
-not a GeoSPARQL, OGC Moving Features, or ISO conformance implementation.
+A model declares what exists — entities, relations between them, typed
+properties, positions, and finite state domains — in the way a schema language
+does. It also declares what changes those things: zones over a signal's value
+space, guards that must hold for a duration, and the state transitions they
+drive. The two are one source, checked together, rather than a schema beside a
+separate rule engine.
 
-## Research thesis
+The distinctive commitment is that a proposition is not free-floating. The same
+content means different things depending on the role it plays, and PULSE keeps
+the roles apart with different write effects:
 
-PULSE-S co-locates four distinct roles in one typed executable model:
+| Role | What it answers | Write effect |
+|---|---|---|
+| Asserted | What is authoritatively the case | The accepted state |
+| Observed | What was measured, by which source, with what confidence | Evidence only; never the accepted state |
+| Normative | What must or must not hold | Nothing; read-only obligation |
+| Hypothetical | What would follow if things were otherwise | An isolated branch; the source is unchanged |
 
-| Mode | Spatial question |
+OWL/RDF, GeoSPARQL, SOSA, and SHACL are **generated views**. The PULSE model is
+the authoritative representation, and no reverse round trip is claimed.
+
+## What it is not
+
+Structural expressiveness is deliberately small, and smaller than a schema
+language you would choose for classification alone. There is no subsumption or
+inheritance, no cardinality, and no reasoner. PULSE is worth using where the
+operational contract matters — where evidence must not silently become fact,
+where a counterfactual must provably not disturb the record, and where you have
+to be able to say afterwards why a transition fired. For taxonomy and
+classification, use an ontology language built for it.
+
+It is also a research prototype, not a GeoSPARQL, OGC Moving Features, or ISO
+conformance implementation. `REPRODUCE.md` maps every claim to a command, and
+`docs/evaluation-plan.md` records what each result may and may not be said to
+show.
+
+The accompanying paper pins the artifact at tag `v0.1.0-alpha`; work after that
+tag continues on branches and is not part of what the paper reports.
+
+## Modeling constructs
+
+```pulse
+entity Pump {
+  property rate: Decimal unit "L/min"
+  state drive oneof [Running, Stopped]
+}
+
+entity DrillString {
+  property position: Point crs C
+  property torque: Decimal unit "kNm"
+  property pump: Pump                       // a relation, projected as an
+  state condition oneof [Free, Sticking]    // OWL object property
+}
+
+signal DrillString.torque_rate = rate(torque)   // computed from another member
+zone NormalTorque over DrillString.torque = range [0, 25] unit "kNm"
+zone Circulating  over Pump.drive = oneof [Running]
+
+// A guard may leave the subject and follow a relation to reach another object.
+process DifferentialSticking(s: DrillString) {
+  when leaves(s.torque, NormalTorque) and inside(s.pump.drive, Circulating) for 5 min
+  changes s.condition: Free -> Sticking
+}
+```
+
+A **zone** is a named region of one member's value space. Polygons, numeric
+intervals, and finite value sets are the three domains; the runtime and its
+safety results are written against the membership bit, not against geometry, so
+a domain is added by registering one rather than by changing the kernel.
+
+A **signal** is a member computed from others — a difference or a rate. It is
+readable but never assignable, since its value follows from its inputs.
+
+`examples/` carries the executable models these fragments come from, including
+[`stuck_pipe.pulse`](examples/stuck_pipe.pulse),
+[`well_influx.pulse`](examples/well_influx.pulse), and
+[`wellbore_structure.pulse`](examples/wellbore_structure.pulse).
+
+## Spatiotemporal execution
+
+The spatial and temporal machinery is the most developed part of the language
+and the subject of the accompanying paper. In spatial terms the four roles read:
+
+| Role | Spatial question |
 |---|---|
 | Asserted | Where is the object authoritatively believed to be? |
 | Observed | Where was it measured, by which source, with what uncertainty? |
@@ -26,8 +96,8 @@ The executable slice derives `enters` and `leaves` events from position
 changes, applies declaration-ordered geofence rules, keeps observations from
 overwriting asserted positions, and evaluates scenarios on cloned temporal
 configurations. Compiled runners reject undeclared subjects before mutation.
-PULSE-S source is parsed into an immutable typed document and then compiled
-into a validated runtime model; syntax and semantic failures are kept distinct.
+Source is parsed into an immutable typed document and then compiled into a
+validated runtime model; syntax and semantic failures are kept distinct.
 Duration-qualified spatial events use an explicit discrete sample-and-hold
 clock: an inverse crossing before the deadline cancels the pending event, while
 a reached deadline records start, effective, and emission times separately. A
@@ -68,14 +138,14 @@ declaration order and advances the isolated branch through the declared horizon:
 ```
 
 Projection export writes two UTF-8 Turtle files. The data graph combines
-asserted GeoSPARQL geometry and SOSA observations while retaining PULSE-S role
+asserted GeoSPARQL geometry and SOSA observations while retaining PULSE role
 annotations. The shapes graph expresses normative geofences as SHACL-SPARQL.
 Executing those shapes requires a SHACL engine with GeoSPARQL function support;
 SHACL Core alone is insufficient.
 
 The optional reference validator executes the generated shapes with pySHACL
 and supplies `geof:sfWithin` and `geof:sfIntersects` through Shapely/GEOS. It
-compares conformance and violation counts with the internal PULSE-S validator.
+compares conformance and violation counts with the internal PULSE validator.
 This is a cross-view parity backend, not a claim of full GeoSPARQL conformance.
 
 No runtime dependency is required for the core topological kernel. The
@@ -325,7 +395,7 @@ delivery, progress, or throughput claim.
 - `external/jena-geosparql/` — pinned Java/Docker comparison harness
 - `external/ogc-geosparql-1.1/` — integrity-pinned official auxiliary RDF registers
 - `formal/lean/` — Lean 4 safety kernel and verified paper-subset compiler
-- `grammar/pulse-s.ebnf` — proposed PULSE-S surface syntax
+- `grammar/pulse-s.ebnf` — PULSE surface syntax
 - `src/pulse_spatial/` — language, compiler, geometry, runtime, streaming, and
   projections
 - `examples/` — executable language examples
