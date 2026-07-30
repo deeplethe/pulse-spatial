@@ -56,12 +56,84 @@ class WindowedCount:
         return timedelta(seconds=self.window_seconds)
 
 
+@dataclass(frozen=True, slots=True)
+class WindowedAverage:
+    """The time-weighted mean of a member over a moving window.
+
+    This is the shape of every occupational exposure limit: an ACGIH TLV is an
+    eight-hour time-weighted average and a STEL is a fifteen-minute one.
+
+    The signal is sample-and-hold, so it is piecewise constant, and
+
+        dA/dt = (x(t) - x(t - W)) / W
+
+    is therefore piecewise constant too. The average is piecewise *linear*, with
+    breakpoints at each sample instant and each sample instant plus the window.
+    Between two breakpoints a threshold crossing is a linear equation with a
+    closed-form root, so the crossing instant is scheduled rather than searched
+    for. That technique is prior art in signal temporal logic monitoring, not an
+    invention here; see ``docs/windowed-aggregates-design.md``.
+    """
+
+    name: str
+    member: str
+    window_seconds: float
+
+    def __post_init__(self) -> None:
+        if not self.name or not self.member:
+            raise WindowError("A windowed average requires a name and a member")
+        if self.name == self.member:
+            raise WindowError(f"windowed average {self.name!r} averages itself")
+        if self.window_seconds <= 0:
+            raise WindowError(f"windowed average {self.name!r} needs a positive window")
+
+    @property
+    def window(self) -> timedelta:
+        return timedelta(seconds=self.window_seconds)
+
+
+def _mean_over(
+    samples: list[tuple[datetime, float]], window: timedelta, now: datetime
+) -> float | None:
+    """Time-weighted mean of a held signal over ``(now - window, now]``.
+
+    Undefined, and so ``None``, until the window is fully covered: reporting an
+    eight-hour average after ten minutes of data would be a different quantity
+    wearing the same name.
+    """
+
+    start = now - window
+    covering = [item for item in samples if item[0] <= start]
+    if not covering or not samples:
+        return None
+    total = 0.0
+    # Walk the held segments that intersect the window.
+    ordered = sorted(samples, key=lambda item: item[0])
+    for index, (at, value) in enumerate(ordered):
+        ends = ordered[index + 1][0] if index + 1 < len(ordered) else now
+        segment_start = max(at, start)
+        segment_end = min(ends, now)
+        if segment_end <= segment_start:
+            continue
+        total += value * (segment_end - segment_start).total_seconds()
+    return total / window.total_seconds()
+
+
 class WindowSet:
-    """The windowed counts of one model."""
+    """The windowed aggregates of one model."""
 
-    __slots__ = ("_counts", "_by_member")
+    __slots__ = ("_counts", "_by_member", "_averages", "_averaged_member")
 
-    def __init__(self, counts: Iterable[WindowedCount] = ()) -> None:
+    def __init__(
+        self,
+        counts: Iterable[WindowedCount] = (),
+        averages: Iterable[WindowedAverage] = (),
+    ) -> None:
+        self._averages = tuple(averages)
+        averaged: dict[str, list[WindowedAverage]] = {}
+        for item in self._averages:
+            averaged.setdefault(item.member, []).append(item)
+        self._averaged_member = {key: tuple(value) for key, value in averaged.items()}
         self._counts = tuple(counts)
         names = [item.name for item in self._counts]
         if len(names) != len(set(names)):
@@ -72,24 +144,52 @@ class WindowSet:
         self._by_member = {key: tuple(value) for key, value in by_member.items()}
 
     def __iter__(self):
-        return iter(self._counts)
+        return iter((*self._counts, *self._averages))
 
     def __len__(self) -> int:
-        return len(self._counts)
+        return len(self._counts) + len(self._averages)
 
     @property
     def names(self) -> frozenset[str]:
-        return frozenset(item.name for item in self._counts)
+        return frozenset(item.name for item in self)
+
+    @property
+    def averages(self) -> tuple[WindowedAverage, ...]:
+        return self._averages
 
     def observing(self, member: str) -> tuple[WindowedCount, ...]:
         """Return the counts whose crossings come from ``member``."""
 
         return self._by_member.get(member, ())
 
-    def affects(self, member: str) -> frozenset[str]:
-        """Return ``member`` together with the counts it feeds."""
+    def averaging(self, member: str) -> tuple[WindowedAverage, ...]:
+        return self._averaged_member.get(member, ())
 
-        return frozenset({member, *(item.name for item in self.observing(member))})
+    def affects(self, member: str) -> frozenset[str]:
+        """Return ``member`` together with the aggregates it feeds."""
+
+        return frozenset(
+            {
+                member,
+                *(item.name for item in self.observing(member)),
+                *(item.name for item in self.averaging(member)),
+            }
+        )
+
+    def observe_value(
+        self,
+        samples: dict[tuple[str, str], list[tuple[datetime, float]]],
+        subject: str,
+        member: str,
+        value: object,
+        at: datetime,
+    ) -> None:
+        """Retain a sample for every average that reads ``member``."""
+
+        if not isinstance(value, (int, float)) or isinstance(value, bool):
+            return
+        for item in self.averaging(member):
+            samples.setdefault((subject, item.member), []).append((at, float(value)))
 
     def record(
         self,
@@ -159,6 +259,96 @@ class WindowSet:
                     if after < leaves <= until:
                         instants.add(leaves)
         return tuple(sorted(instants))
+
+    def refresh_averages(
+        self,
+        samples: dict[tuple[str, str], list[tuple[datetime, float]]],
+        values: dict[tuple[str, str], object],
+        now: datetime,
+    ) -> None:
+        """Recompute every average at ``now`` and discard samples it cannot need.
+
+        A sample is needed while it still covers part of the window, so the last
+        one at or before ``now - W`` is retained and older ones are dropped.
+        """
+
+        for item in self._averages:
+            for (subject, member), stamps in list(samples.items()):
+                if member != item.member:
+                    continue
+                mean = _mean_over(stamps, item.window, now)
+                key = (subject, item.name)
+                if mean is None:
+                    values.pop(key, None)
+                else:
+                    values[key] = mean
+                horizon = now - item.window
+                covering = [index for index, (at, _) in enumerate(stamps) if at <= horizon]
+                if len(covering) > 1:
+                    samples[(subject, member)] = stamps[covering[-1] :]
+
+    def average_breakpoints(
+        self,
+        samples: dict[tuple[str, str], list[tuple[datetime, float]]],
+        after: datetime,
+        until: datetime,
+    ) -> tuple[datetime, ...]:
+        """Instants where the average's slope changes.
+
+        A sample entering the window and the same sample leaving it, both known
+        as soon as the sample arrives.
+        """
+
+        instants: set[datetime] = set()
+        for item in self._averages:
+            for (_, member), stamps in samples.items():
+                if member != item.member:
+                    continue
+                for at, _ in stamps:
+                    for candidate in (at, at + item.window):
+                        if after < candidate <= until:
+                            instants.add(candidate)
+        return tuple(sorted(instants))
+
+    def average_crossings(
+        self,
+        samples: dict[tuple[str, str], list[tuple[datetime, float]]],
+        thresholds: dict[tuple[str, str], tuple[float, ...]],
+        after: datetime,
+        until: datetime,
+    ) -> tuple[datetime, ...]:
+        """Instants where an average meets a threshold, solved rather than searched.
+
+        The average is linear between breakpoints, so evaluating it at the two
+        ends of a segment and interpolating gives the exact root; no scanning
+        and no resolution parameter are involved. The instant is then rounded to
+        the clock's microsecond, which is a property of the clock type rather
+        than a chosen step.
+        """
+
+        bounds = [after, *self.average_breakpoints(samples, after, until), until]
+        instants: set[datetime] = set()
+        for item in self._averages:
+            for (subject, member), stamps in samples.items():
+                if member != item.member:
+                    continue
+                levels = thresholds.get((subject, item.name), ())
+                if not levels:
+                    continue
+                for start, end in zip(bounds, bounds[1:]):
+                    if end <= start:
+                        continue
+                    low = _mean_over(stamps, item.window, start)
+                    high = _mean_over(stamps, item.window, end)
+                    if low is None or high is None or low == high:
+                        continue
+                    span = (end - start).total_seconds()
+                    for level in levels:
+                        if (low - level) * (high - level) >= 0:
+                            continue
+                        offset = span * (level - low) / (high - low)
+                        instants.add(start + timedelta(seconds=offset))
+        return tuple(sorted(instant for instant in instants if after < instant <= until))
 
     def initial_values(self, subjects: Iterable[str]) -> dict[tuple[str, str], object]:
         """A count with no crossings yet is zero, not absent.

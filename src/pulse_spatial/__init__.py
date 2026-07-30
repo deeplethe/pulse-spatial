@@ -77,7 +77,7 @@ from .streaming import (
     StreamingRuntime,
     StreamStats,
 )
-from .windows import WindowError, WindowSet, WindowedCount
+from .windows import WindowError, WindowSet, WindowedAverage, WindowedCount
 from .validation import (
     CrossViewValidation,
     ReferenceBackendUnavailable,
@@ -108,6 +108,7 @@ __all__ = [
     "StreamingRuntime",
     "WindowError",
     "WindowSet",
+    "WindowedAverage",
     "WindowedCount",
     "PREDICATE_COVERED_BY",
     "PREDICATE_INSIDE",

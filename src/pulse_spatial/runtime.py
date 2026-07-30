@@ -8,7 +8,7 @@ from enum import Enum
 from typing import Iterable
 
 from .conditions import Condition, crossing_condition
-from .domains import CROSSING_PREDICATE, domain_for_value, membership
+from .domains import CROSSING_PREDICATE, Interval, domain_for_value, membership
 from .geometry import Point
 from .model import POSITION_ROLE, SpatialWorld
 
@@ -210,6 +210,12 @@ class SpatialRuntime:
 
         self.world.commit_sample(subject, member, target, self._sample_time)
         if self.world.windows and self._sample_time is not None:
+            self.world.windows.observe_value(
+                self.world.window_samples, subject, member, target, self._sample_time
+            )
+            self.world.windows.refresh_averages(
+                self.world.window_samples, self.world.values, self._sample_time
+            )
             # A crossing is what a windowed count counts, so it is recorded
             # here, after the sample is committed and before conditions read.
             for event in events:
@@ -371,14 +377,61 @@ class TemporalSpatialRuntime:
         # the advance walks a finite schedule rather than re-evaluating
         # continuously or on a tick.
         emitted: list[SustainedGeofenceEvent] = []
-        for instant in self.world.windows.breakpoints(
-            self.world.window_entries, self.current_time, target_time
-        ):
+        for instant in self._window_schedule(target_time):
             emitted.extend(self._advance_step(instant))
             self._settle_windows(instant)
         emitted.extend(self._advance_step(target_time))
         self._settle_windows(target_time)
         return tuple(emitted)
+
+    def _average_thresholds(self) -> dict[tuple[str, str], tuple[float, ...]]:
+        """The levels an average has to be watched against.
+
+        Only a zone boundary can flip a condition, so those are the only roots
+        worth solving for.
+        """
+
+        levels: dict[tuple[str, str], list[float]] = {}
+        averaged = {item.name for item in self.world.windows.averages}
+        for zone in self.world.zones.values():
+            if zone.member not in averaged or not isinstance(zone.spec, Interval):
+                continue
+            for subject, member in self.world.values:
+                if member != zone.member:
+                    continue
+                levels.setdefault((subject, zone.member), []).extend(
+                    (zone.spec.minimum, zone.spec.maximum)
+                )
+        return {key: tuple(sorted(set(value))) for key, value in levels.items()}
+
+    def _window_schedule(self, target_time: datetime) -> tuple[datetime, ...]:
+        """Every instant in ``(now, target]`` at which a window can flip a bit.
+
+        Count expiries, the breakpoints where an average changes slope, and the
+        solved instants at which an average meets a zone boundary. All are known
+        in advance, so the advance walks a finite list rather than sampling time.
+        """
+
+        windows = self.world.windows
+        instants = set(
+            windows.breakpoints(
+                self.world.window_entries, self.current_time, target_time
+            )
+        )
+        instants |= set(
+            windows.average_breakpoints(
+                self.world.window_samples, self.current_time, target_time
+            )
+        )
+        instants |= set(
+            windows.average_crossings(
+                self.world.window_samples,
+                self._average_thresholds(),
+                self.current_time,
+                target_time,
+            )
+        )
+        return tuple(sorted(instants))
 
     def _settle_windows(self, instant: datetime) -> None:
         """Expire counts at ``instant`` and run the lifecycle they may flip.
@@ -400,9 +453,25 @@ class TemporalSpatialRuntime:
         before_immediate = [
             condition.evaluate(self.world, rule.subject) for rule, condition in immediate
         ]
-        changed = self.world.windows.expire(
-            self.world.window_entries, self.world.values, instant
+        changed = set(
+            self.world.windows.expire(
+                self.world.window_entries, self.world.values, instant
+            )
         )
+        previous = {
+            key: value
+            for key, value in self.world.values.items()
+            if key[1] in {item.name for item in self.world.windows.averages}
+        }
+        self.world.windows.refresh_averages(
+            self.world.window_samples, self.world.values, instant
+        )
+        changed |= {
+            key
+            for key in set(previous) | set(self.world.values)
+            if key[1] in {item.name for item in self.world.windows.averages}
+            and previous.get(key) != self.world.values.get(key)
+        }
         if not changed:
             return
         after = {

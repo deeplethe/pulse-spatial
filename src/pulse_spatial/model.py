@@ -256,6 +256,9 @@ class SpatialWorld:
     windows: WindowSet
     #: Crossing instants still inside their window, per counted member.
     window_entries: dict[tuple[str, str], list[datetime]]
+    #: Retained samples of averaged members, held as long as they cover part of
+    #: their window.
+    window_samples: dict[tuple[str, str], list[tuple[datetime, float]]]
 
     def __init__(
         self,
@@ -270,12 +273,16 @@ class SpatialWorld:
         history: dict[tuple[str, str], tuple[Any, datetime]] | None = None,
         windows: WindowSet | None = None,
         window_entries: dict[tuple[str, str], list[datetime]] | None = None,
+        window_samples: dict[tuple[str, str], list[tuple[datetime, float]]] | None = None,
     ) -> None:
         self.derivations = derivations or DerivationSet()
         self.history = dict(history or {})
         self.windows = windows or WindowSet()
         self.window_entries = {
             key: list(value) for key, value in (window_entries or {}).items()
+        }
+        self.window_samples = {
+            key: list(value) for key, value in (window_samples or {}).items()
         }
         self.zones = dict(zones or {})
         for name, spec in (regions or {}).items():
@@ -337,6 +344,7 @@ class SpatialWorld:
             history=dict(self.history),
             windows=self.windows,
             window_entries=self.window_entries,
+            window_samples=self.window_samples,
         )
 
     def affects(self, member: str) -> frozenset[str]:
