@@ -310,7 +310,7 @@ class SignalLanguageTests(unittest.TestCase):
     def test_an_unknown_function_is_named_in_the_error(self):
         from pulse_spatial.compiler import PulseModelError
 
-        source = SOURCE.replace("difference(flow_out, flow_in)", "ratio(flow_out, flow_in)")
+        source = SOURCE.replace("difference(flow_out, flow_in)", "median(flow_out, flow_in)")
         with self.assertRaisesRegex(PulseModelError, "known functions are"):
             self._compile(source)
 

@@ -100,7 +100,12 @@ the restatement recorded. `missing` — not writable; the capability is named.
 Four, of which two were not predicted and one was designed but never built.
 
 1. **Derivative with respect to another signal.** `rate` divides by elapsed
-   time. A10 needs change per metre of depth. Nothing supports it.
+   time. A10 needs change per metre of depth.
+
+   **Since implemented, and it needed no machinery at all.** Two rates divide
+   by the same elapsed time and it cancels, so change per metre is
+   `ratio(rate(density), rate(depth))` and only division had to be added. The
+   gap was in the function set, not in the design.
 2. **Integral or accumulator.** B1 and B2 compare accumulated volume against
    expected displacement. `docs/derived-signals-design.md` set integrals aside
    with averages; averages were then implemented and integrals were not.

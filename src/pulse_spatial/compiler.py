@@ -14,6 +14,7 @@ from .derived import (
     DerivationSet,
     difference,
     rate_of_change,
+    ratio,
 )
 from .domains import (
     PREDICATE_COVERED_BY,
@@ -45,7 +46,13 @@ from .model import (
     SpatialWorld,
 )
 from .parser import parse_pulse
-from .windows import WindowedAverage, WindowedCount, WindowError, WindowSet
+from .windows import (
+    WindowedAverage,
+    WindowedCount,
+    WindowedExtreme,
+    WindowError,
+    WindowSet,
+)
 from .runtime import (
     EventKind,
     GeofenceRule,
@@ -65,12 +72,12 @@ _NUMERIC_TYPES = frozenset({"Integer", "Decimal"})
 #: Signal functions and their arity.  Deliberately only the two the collected
 #: rules needed: a difference expresses both a comparison between live signals
 #: and a margin to a moving bound, and a rate expresses a drilling break.
-_SIGNAL_FUNCTIONS = {"difference": 2, "rate": 1}
+_SIGNAL_FUNCTIONS = {"difference": 2, "rate": 1, "ratio": 2}
 
 #: Windowed aggregates, distinguished by taking an `over` window.  A count
 #: expresses a chattering alarm or a starts-per-hour rating; an average
 #: expresses an exposure limit.
-_WINDOW_FUNCTIONS = frozenset({"count", "average"})
+_WINDOW_FUNCTIONS = frozenset({"count", "average", "max", "min"})
 
 
 @dataclass(frozen=True, slots=True)
@@ -415,6 +422,7 @@ def compile_document(document: ModelDocument) -> CompiledModel:
     derived_names: dict[str, str] = {}
     derivations: list[Derivation] = []
     windowed_averages: list[WindowedAverage] = []
+    windowed_extremes: list[WindowedExtreme] = []
     #: Counts wait for the zone declarations, which are resolved after signals.
     pending_counts: list[tuple[str, str, str | None, bool, float, str]] = []
     for declaration in document.signals:
@@ -439,25 +447,35 @@ def compile_document(document: ModelDocument) -> CompiledModel:
                 )
             seconds = _duration_seconds(declaration.window)
             source = declaration.arguments[0]
-            if declaration.function == "average":
+            if declaration.function in {"average", "max", "min"}:
                 member = next(
                     (item for item in entity.properties if item.name == source), None
                 )
                 numeric_signal = derived_names.get(source) == declaration.entity
                 if member is None and not numeric_signal:
                     raise PulseModelError(
-                        f"signal {declaration.name!r} averages unknown member "
+                        f"signal {declaration.name!r} reads unknown member "
                         f"{declaration.entity}.{source}"
                     )
                 if member is not None and member.type_name not in _NUMERIC_TYPES:
                     raise PulseModelError(
-                        f"signal {declaration.name!r} averages "
+                        f"signal {declaration.name!r} reads "
                         f"{declaration.entity}.{source}, which is "
                         f"{member.type_name} rather than numeric"
                     )
-                windowed_averages.append(
-                    WindowedAverage(declaration.name, source, seconds)
-                )
+                if declaration.function == "average":
+                    windowed_averages.append(
+                        WindowedAverage(declaration.name, source, seconds)
+                    )
+                else:
+                    windowed_extremes.append(
+                        WindowedExtreme(
+                            declaration.name,
+                            source,
+                            seconds,
+                            declaration.function == "max",
+                        )
+                    )
             else:
                 if declaration.event not in {"enters", "leaves"}:
                     raise PulseModelError(
@@ -511,6 +529,8 @@ def compile_document(document: ModelDocument) -> CompiledModel:
             derivations.append(
                 difference(declaration.name, *declaration.arguments)
             )
+        elif declaration.function == "ratio":
+            derivations.append(ratio(declaration.name, *declaration.arguments))
         else:
             derivations.append(
                 rate_of_change(declaration.name, declaration.arguments[0])
@@ -644,7 +664,7 @@ def compile_document(document: ModelDocument) -> CompiledModel:
             WindowedCount(name, source, zone_name, entering, seconds)
         )
     try:
-        window_set = WindowSet(windowed_counts, windowed_averages)
+        window_set = WindowSet(windowed_counts, windowed_averages, windowed_extremes)
     except WindowError as error:
         raise PulseModelError(f"invalid windowed signals: {error}") from error
 

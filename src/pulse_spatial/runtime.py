@@ -247,6 +247,7 @@ class SpatialRuntime:
             self.world.windows.refresh_averages(
                 self.world.window_samples, self.world.values, self._sample_time
             )
+            self.world.resettle(subject)
             # A crossing is what a windowed count counts, so it is recorded
             # here, after the sample is committed and before conditions read.
             for event in events:
@@ -497,6 +498,8 @@ class TemporalSpatialRuntime:
         self.world.windows.refresh_averages(
             self.world.window_samples, self.world.values, instant
         )
+        for owner in {key[0] for key in self.world.window_samples}:
+            self.world.resettle(owner)
         changed |= {
             key
             for key in set(previous) | set(self.world.values)

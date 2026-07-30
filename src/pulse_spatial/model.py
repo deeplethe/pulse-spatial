@@ -398,9 +398,21 @@ class SpatialWorld:
 
         self.values[(subject, member)] = value
         if self.derivations:
-            self.derivations.recompute(self.values, subject, self.history, observed_at)
+            self.derivations.recompute(
+                self.values, subject, self.history, observed_at, member
+            )
         if observed_at is not None:
             self.history[(subject, member)] = (value, observed_at)
+
+    def resettle(self, subject: str) -> None:
+        """Recompute derivations after a windowed aggregate has moved.
+
+        Window values are refreshed after the sample is committed, so anything
+        derived from one would otherwise read the value it had before.
+        """
+
+        if self.derivations:
+            self.derivations.recompute(self.values, subject, self.history, None, "")
 
     def assert_position(self, subject: str, value: Point) -> None:
         if not subject:

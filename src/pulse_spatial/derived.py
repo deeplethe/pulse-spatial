@@ -153,6 +153,7 @@ class DerivationSet:
         subject: str,
         history: dict[tuple[str, str], tuple[Any, datetime]] | None = None,
         observed_at: datetime | None = None,
+        sampled: str | None = None,
     ) -> None:
         """Refresh every derived member of ``subject`` in place.
 
@@ -171,6 +172,12 @@ class DerivationSet:
                 values.pop(key, None)
                 continue
             if item.temporal:
+                if sampled is not None and item.inputs[0] != sampled:
+                    # A rate measures the interval between samples of its own
+                    # input.  Recomputing it because a different member was
+                    # sampled would divide by an interval that is not its own,
+                    # and at a shared instant would divide by zero.
+                    continue
                 prior = None if history is None else history.get((subject, item.inputs[0]))
                 if prior is None or observed_at is None:
                     # No second sample yet, so the quantity is undefined and
@@ -197,6 +204,23 @@ def difference(name: str, left: str, right: str) -> Derivation:
     """``left - right``.  Expresses a comparison between two live signals."""
 
     return Derivation(name, (left, right), lambda a, b: a - b)
+
+
+def ratio(name: str, numerator: str, denominator: str) -> Derivation:
+    """``numerator / denominator``, undefined when the denominator is zero.
+
+    This is what makes a derivative with respect to another signal expressible:
+    change per metre of depth is ``ratio(rate(density), rate(depth))``, since
+    both rates divide by the same elapsed time and it cancels. No machinery for
+    non-temporal derivatives is needed.
+    """
+
+    def compute(above, below):
+        if below == 0:
+            return None
+        return above / below
+
+    return Derivation(name, (numerator, denominator), compute)
 
 
 def rate_of_change(name: str, source: str) -> Derivation:

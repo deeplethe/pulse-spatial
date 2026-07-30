@@ -92,6 +92,52 @@ class WindowedAverage:
         return timedelta(seconds=self.window_seconds)
 
 
+@dataclass(frozen=True, slots=True)
+class WindowedExtreme:
+    """The greatest or least value a member held inside a moving window.
+
+    Alarm configuration commonly compares a maximum against a minimum over an
+    interval. Unlike a mean, an extreme of a held signal is piecewise constant:
+    it steps up when a sample beats it and steps down only when the sample
+    holding it leaves the window, and both instants are known in advance.
+    """
+
+    name: str
+    member: str
+    window_seconds: float
+    greatest: bool
+
+    def __post_init__(self) -> None:
+        if not self.name or not self.member:
+            raise WindowError("A windowed extreme requires a name and a member")
+        if self.name == self.member:
+            raise WindowError(f"windowed extreme {self.name!r} reads itself")
+        if self.window_seconds <= 0:
+            raise WindowError(f"windowed extreme {self.name!r} needs a positive window")
+
+    @property
+    def window(self) -> timedelta:
+        return timedelta(seconds=self.window_seconds)
+
+
+def _held_over(
+    samples: list[tuple[datetime, float]], window: timedelta, now: datetime
+) -> list[float]:
+    """Values in effect at any point of ``(now - window, now]``.
+
+    The sample in effect when the window opens counts, because sample-and-hold
+    means it was the value then even though it was taken earlier.
+    """
+
+    start = now - window
+    ordered = sorted(samples, key=lambda item: item[0])
+    held = [value for at, value in ordered if start < at <= now]
+    covering = [value for at, value in ordered if at <= start]
+    if covering:
+        held.append(covering[-1])
+    return held
+
+
 def _mean_over(
     samples: list[tuple[datetime, float]], window: timedelta, now: datetime
 ) -> float | None:
@@ -122,32 +168,45 @@ def _mean_over(
 class WindowSet:
     """The windowed aggregates of one model."""
 
-    __slots__ = ("_counts", "_by_member", "_averages", "_averaged_member")
+    __slots__ = (
+        "_counts",
+        "_by_member",
+        "_averages",
+        "_averaged_member",
+        "_extremes",
+        "_extreme_member",
+    )
 
     def __init__(
         self,
         counts: Iterable[WindowedCount] = (),
         averages: Iterable[WindowedAverage] = (),
+        extremes: Iterable[WindowedExtreme] = (),
     ) -> None:
         self._averages = tuple(averages)
+        self._extremes = tuple(extremes)
         averaged: dict[str, list[WindowedAverage]] = {}
         for item in self._averages:
             averaged.setdefault(item.member, []).append(item)
         self._averaged_member = {key: tuple(value) for key, value in averaged.items()}
+        extreme: dict[str, list[WindowedExtreme]] = {}
+        for item in self._extremes:
+            extreme.setdefault(item.member, []).append(item)
+        self._extreme_member = {key: tuple(value) for key, value in extreme.items()}
         self._counts = tuple(counts)
-        names = [item.name for item in self._counts]
+        names = [item.name for item in (*self._counts, *self._averages, *self._extremes)]
         if len(names) != len(set(names)):
-            raise WindowError("windowed count names must be unique")
+            raise WindowError("windowed aggregate names must be unique")
         by_member: dict[str, list[WindowedCount]] = {}
         for item in self._counts:
             by_member.setdefault(item.member, []).append(item)
         self._by_member = {key: tuple(value) for key, value in by_member.items()}
 
     def __iter__(self):
-        return iter((*self._counts, *self._averages))
+        return iter((*self._counts, *self._averages, *self._extremes))
 
     def __len__(self) -> int:
-        return len(self._counts) + len(self._averages)
+        return len(self._counts) + len(self._averages) + len(self._extremes)
 
     @property
     def names(self) -> frozenset[str]:
@@ -165,6 +224,9 @@ class WindowSet:
     def averaging(self, member: str) -> tuple[WindowedAverage, ...]:
         return self._averaged_member.get(member, ())
 
+    def extremes_of(self, member: str) -> tuple[WindowedExtreme, ...]:
+        return self._extreme_member.get(member, ())
+
     def affects(self, member: str) -> frozenset[str]:
         """Return ``member`` together with the aggregates it feeds."""
 
@@ -173,6 +235,7 @@ class WindowSet:
                 member,
                 *(item.name for item in self.observing(member)),
                 *(item.name for item in self.averaging(member)),
+                *(item.name for item in self.extremes_of(member)),
             }
         )
 
@@ -188,7 +251,7 @@ class WindowSet:
 
         if not isinstance(value, (int, float)) or isinstance(value, bool):
             return
-        for item in self.averaging(member):
+        for item in (*self.averaging(member), *self.extremes_of(member)):
             samples.setdefault((subject, item.member), []).append((at, float(value)))
 
     def record(
@@ -272,6 +335,16 @@ class WindowSet:
         one at or before ``now - W`` is retained and older ones are dropped.
         """
 
+        for item in self._extremes:
+            for (subject, member), stamps in list(samples.items()):
+                if member != item.member:
+                    continue
+                held = _held_over(stamps, item.window, now)
+                key = (subject, item.name)
+                if not held:
+                    values.pop(key, None)
+                else:
+                    values[key] = max(held) if item.greatest else min(held)
         for item in self._averages:
             for (subject, member), stamps in list(samples.items()):
                 if member != item.member:
@@ -300,7 +373,7 @@ class WindowSet:
         """
 
         instants: set[datetime] = set()
-        for item in self._averages:
+        for item in (*self._averages, *self._extremes):
             for (_, member), stamps in samples.items():
                 if member != item.member:
                     continue
