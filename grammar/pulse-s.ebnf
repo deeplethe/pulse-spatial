@@ -3,8 +3,16 @@
 model               = model_header, { declaration } ;
 model_header        = "model", identifier, "version", string ;
 
-declaration         = crs | region | zone | entity | process | spatial_constraint
-                    | instance | observation | scenario ;
+declaration         = crs | region | zone | signal | entity | process
+                    | spatial_constraint | instance | observation | scenario ;
+
+(* A signal declares a member computed from other members of the same entity.
+   It is written as a call, not with an operator, because identifiers may
+   contain "-" and so "a-b" would tokenize as one name.  A signal is read by
+   zones, constraints, and questions, but never assigned: an instance does not
+   supply it and a scenario may not assume it. *)
+signal              = "signal", type_reference, "=", identifier,
+                      "(", identifier, { ",", identifier }, ")" ;
 
 crs                 = "crs", identifier, "=", string ;
 region              = "region", identifier, "crs", identifier, "=", polygon ;

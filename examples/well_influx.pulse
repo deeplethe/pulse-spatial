@@ -1,0 +1,73 @@
+// Two collected drilling rules that no earlier version of the language could
+// state. Both needed a member computed from others, not a zone that moves.
+//
+// A4  "Increased Return Mud Flow Rate -- exceeds mud input rate."
+//     A comparison between two live signals. It becomes a difference against a
+//     constant zone, which is what the field already calls differential flow.
+//
+// E1  "ECD should be greater than pore pressure, but below the fracture
+//     pressure." Both bounds vary with depth. It becomes two margins, since
+//     a <= x <= b iff x - a >= 0 and b - x >= 0.
+//
+// Thresholds here are illustrative and await domain screening; see
+// experiments/modeling-study/CANDIDATES.md.
+model WellInflux version "0.1"
+
+crs C = "http://www.opengis.net/def/crs/OGC/1.3/CRS84"
+
+entity Well {
+  property position: Point crs C
+  property flow_in: Decimal unit "L/min"
+  property flow_out: Decimal unit "L/min"
+  property ecd: Decimal unit "sg"
+  property pore: Decimal unit "sg"
+  property fracture: Decimal unit "sg"
+  state condition oneof [Normal, Influx]
+}
+
+signal Well.differential = difference(flow_out, flow_in)
+signal Well.margin_low = difference(ecd, pore)
+signal Well.margin_high = difference(fracture, ecd)
+
+// Returns at or below input is normal; above it is the kick indicator.
+zone Balanced over Well.differential = range [-1000, 0]
+zone AbovePore over Well.margin_low = range [0, 1000]
+zone BelowFracture over Well.margin_high = range [0, 1000]
+
+instance well_a: Well {
+  position = point(121.50, 31.20)
+  flow_in = 2000
+  flow_out = 2000
+  ecd = 1.35
+  pore = 1.20
+  fracture = 1.50
+  condition = Normal
+}
+
+// The pressure window, stated as the two margins it decomposes into.
+constraint PressureWindow {
+  must coveredBy(well_a.margin_low, AbovePore)
+  while Well.condition == Normal
+}
+
+process SustainedInflux(w: Well) {
+  when leaves(w.differential, Balanced) for 2 min
+  changes w.condition: Normal -> Influx
+}
+
+scenario Influx {
+  assume well_a.flow_out == 2060
+  run 5 min
+  ask coveredBy(well_a.differential, Balanced)
+  ask well_a.condition
+}
+
+// The input side falling produces the same differential, and must behave the
+// same way: the condition names only the derived member, so the runtime has to
+// follow the dependency closure to notice.
+scenario LostReturns {
+  assume well_a.flow_in == 1940
+  run 5 min
+  ask coveredBy(well_a.differential, Balanced)
+  ask well_a.condition
+}

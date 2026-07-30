@@ -21,6 +21,7 @@ from .language import (
     Reference,
     GuardTerm,
     RegionDecl,
+    SignalDecl,
     ZoneDecl,
     ScenarioDecl,
     SpatialQuestion,
@@ -292,6 +293,19 @@ class _Parser:
             unit,
         )
 
+    def signal(self) -> SignalDecl:
+        reference = self.reference()
+        self.expect("=")
+        function = self.identifier()
+        self.expect("(")
+        arguments = [self.identifier()]
+        while self.accept(","):
+            arguments.append(self.identifier())
+        self.expect(")")
+        return SignalDecl(
+            reference.owner, reference.member, function, tuple(arguments)
+        )
+
     def entity(self) -> EntityDecl:
         name = self.identifier()
         properties: list[PropertyDecl] = []
@@ -477,6 +491,7 @@ class _Parser:
             "crs": [],
             "region": [],
             "zone": [],
+            "signal": [],
             "entity": [],
             "instance": [],
             "observe": [],
@@ -488,6 +503,7 @@ class _Parser:
             "crs": self.crs,
             "region": self.region,
             "zone": self.zone,
+            "signal": self.signal,
             "entity": self.entity,
             "instance": self.instance,
             "observe": self.observation,
@@ -514,6 +530,7 @@ class _Parser:
             tuple(declarations["process"]),  # type: ignore[arg-type]
             tuple(declarations["scenario"]),  # type: ignore[arg-type]
             tuple(declarations["zone"]),  # type: ignore[arg-type]
+            tuple(declarations["signal"]),  # type: ignore[arg-type]
         )
 
 

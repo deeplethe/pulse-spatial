@@ -64,6 +64,21 @@ class ZoneDecl:
 
 
 @dataclass(frozen=True, slots=True)
+class SignalDecl:
+    """A member computed from other members of the same entity.
+
+    Written as a call rather than with an operator: identifiers may contain
+    ``-``, so ``a-b`` would tokenize as one name and quietly mean something
+    else.
+    """
+
+    entity: str
+    name: str
+    function: str
+    arguments: tuple[str, ...]
+
+
+@dataclass(frozen=True, slots=True)
 class PropertyDecl:
     name: str
     type_name: str
@@ -192,3 +207,4 @@ class ModelDocument:
     processes: tuple[ProcessDecl, ...]
     scenarios: tuple[ScenarioDecl, ...]
     zones: tuple[ZoneDecl, ...] = ()
+    signals: tuple[SignalDecl, ...] = ()

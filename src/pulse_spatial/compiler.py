@@ -8,6 +8,13 @@ from pathlib import Path
 from typing import Iterable, TypeVar
 
 from .conditions import Atom, Condition
+from .derived import (
+    Derivation,
+    DerivationError,
+    DerivationSet,
+    difference,
+    rate_of_change,
+)
 from .domains import (
     PREDICATE_COVERED_BY,
     PREDICATE_INSIDE,
@@ -52,6 +59,11 @@ class PulseModelError(ValueError):
 
 #: Member types a numeric zone may observe.
 _NUMERIC_TYPES = frozenset({"Integer", "Decimal"})
+
+#: Signal functions and their arity.  Deliberately only the two the collected
+#: rules needed: a difference expresses both a comparison between live signals
+#: and a margin to a moving bound, and a rate expresses a drilling break.
+_SIGNAL_FUNCTIONS = {"difference": 2, "rate": 1}
 
 
 @dataclass(frozen=True, slots=True)
@@ -376,6 +388,77 @@ def compile_document(document: ModelDocument) -> CompiledModel:
                 )
             state_members[entity_name] = state.name
 
+    # Signals resolve before zones, because a zone may observe a derived member.
+    derived_names: dict[str, str] = {}
+    derivations: list[Derivation] = []
+    for declaration in document.signals:
+        entity = entities.get(declaration.entity)
+        if entity is None:
+            raise PulseModelError(
+                f"signal {declaration.name!r} references unknown entity "
+                f"{declaration.entity!r}"
+            )
+        if declaration.name in entity_members[declaration.entity]:
+            raise PulseModelError(
+                f"signal {declaration.name!r} collides with a declared member of "
+                f"{declaration.entity!r}"
+            )
+        if declaration.name in derived_names:
+            # One derivation set serves the whole model, so names are global.
+            raise PulseModelError(f"duplicate signal name {declaration.name!r}")
+        arity = _SIGNAL_FUNCTIONS.get(declaration.function)
+        if arity is None:
+            known = ", ".join(sorted(_SIGNAL_FUNCTIONS))
+            raise PulseModelError(
+                f"signal {declaration.name!r} uses unknown function "
+                f"{declaration.function!r}; known functions are {known}"
+            )
+        if len(declaration.arguments) != arity:
+            raise PulseModelError(
+                f"signal {declaration.name!r} takes {arity} argument(s), "
+                f"got {len(declaration.arguments)}"
+            )
+        for argument in declaration.arguments:
+            source = next(
+                (item for item in entity.properties if item.name == argument), None
+            )
+            if source is not None:
+                if source.type_name not in _NUMERIC_TYPES:
+                    raise PulseModelError(
+                        f"signal {declaration.name!r} reads "
+                        f"{declaration.entity}.{argument}, which is "
+                        f"{source.type_name} rather than numeric"
+                    )
+                continue
+            if derived_names.get(argument) == declaration.entity:
+                continue
+            raise PulseModelError(
+                f"signal {declaration.name!r} reads unknown member "
+                f"{declaration.entity}.{argument}"
+            )
+        derived_names[declaration.name] = declaration.entity
+        if declaration.function == "difference":
+            derivations.append(
+                difference(declaration.name, *declaration.arguments)
+            )
+        else:
+            derivations.append(
+                rate_of_change(declaration.name, declaration.arguments[0])
+            )
+    try:
+        derivation_set = DerivationSet(derivations)
+    except DerivationError as error:
+        raise PulseModelError(f"invalid signal declarations: {error}") from error
+
+    # A derived member can be read by a constraint or a question, but never
+    # assigned: an instance does not supply it and a scenario may not assume it,
+    # since its value follows from its inputs.
+    readable_members = {
+        name: dict(members) for name, members in entity_members.items()
+    }
+    for signal_name, owner in derived_names.items():
+        readable_members[owner][signal_name] = "signal"
+
     # Numeric zones bind to a declared member, so unlike a region they are
     # scoped to one entity and only apply to that entity's instances.
     numeric_zones: dict[str, Zone] = {}
@@ -407,6 +490,24 @@ def compile_document(document: ModelDocument) -> CompiledModel:
             numeric_zones[name] = Zone(
                 name, ValueSet(frozenset(declaration.values)), member=declaration.member
             )
+            zone_entities[name] = declaration.entity
+            continue
+        if derived_names.get(declaration.member) == declaration.entity:
+            # A derived member is numeric by construction and carries no unit,
+            # so a zone over one may not claim a unit either.
+            if declaration.unit is not None:
+                raise PulseModelError(
+                    f"zone {name!r} declares a unit, but "
+                    f"{declaration.entity}.{declaration.member} is a signal and "
+                    f"carries none"
+                )
+            try:
+                interval = Interval(declaration.minimum, declaration.maximum)
+            except ValueError as error:
+                raise PulseModelError(
+                    f"zone {name!r} is not a valid interval: {error}"
+                ) from error
+            numeric_zones[name] = Zone(name, interval, member=declaration.member)
             zone_entities[name] = declaration.entity
             continue
         member = next(
@@ -522,7 +623,11 @@ def compile_document(document: ModelDocument) -> CompiledModel:
         roles=roles,
         zones=dict(numeric_zones),
         values=dict(scalar_values),
+        derivations=derivation_set,
     )
+    # Settle derived members once, so a model is queryable before any sample.
+    for instance_name in instances:
+        derivation_set.recompute(world.values, instance_name)
     for observation in document.observations:
         entity_name = _require_instance_reference(
             observation.reference, instances, instance_entities, entity_members
@@ -571,7 +676,7 @@ def compile_document(document: ModelDocument) -> CompiledModel:
     constraints: list[GeofenceConstraint] = []
     for name, declaration in constraint_declarations.items():
         entity_name = _require_instance_reference(
-            declaration.reference, instances, instance_entities, entity_members
+            declaration.reference, instances, instance_entities, readable_members
         )
         if declaration.predicate not in {"inside", "coveredBy"}:
             raise PulseModelError(
@@ -765,6 +870,12 @@ def compile_document(document: ModelDocument) -> CompiledModel:
         moves: list[tuple[str, Point]] = []
         actions: list[tuple[str, str, object]] = []
         for assumption in declaration.assumptions:
+            if derived_names.get(assumption.reference.member) is not None:
+                raise PulseModelError(
+                    f"scenario {name!r} assumes {assumption.reference}, which is a "
+                    f"signal: its value follows from its inputs, so assume those "
+                    f"instead"
+                )
             entity_name = _require_instance_reference(
                 assumption.reference, instances, instance_entities, entity_members
             )
@@ -832,7 +943,7 @@ def compile_document(document: ModelDocument) -> CompiledModel:
             )
         for question in declaration.questions:
             entity_name = _require_instance_reference(
-                question.reference, instances, instance_entities, entity_members
+                question.reference, instances, instance_entities, readable_members
             )
             if isinstance(question, SpatialQuestion):
                 if question.predicate not in {"inside", "coveredBy"}:

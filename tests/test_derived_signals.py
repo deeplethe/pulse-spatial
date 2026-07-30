@@ -241,5 +241,112 @@ class CloneTests(unittest.TestCase):
         self.assertEqual(world.values[("bit", "depth")], 1000.0)
 
 
+SOURCE = """
+model M version "0.1"
+crs C = "http://www.opengis.net/def/crs/OGC/1.3/CRS84"
+entity Well {
+  property position: Point crs C
+  property flow_in: Decimal unit "L/min"
+  property flow_out: Decimal unit "L/min"
+  state condition oneof [Normal, Influx]
+}
+signal Well.differential = difference(flow_out, flow_in)
+zone Balanced over Well.differential = range [-1000, 0]
+instance w: Well {
+  position = point(1, 1)
+  flow_in = 2000
+  flow_out = 2000
+  condition = Normal
+}
+process SustainedInflux(x: Well) {
+  when leaves(x.differential, Balanced) for 2 min
+  changes x.condition: Normal -> Influx
+}
+scenario Returns { assume w.flow_out == 2060 run 5 min ask w.condition }
+scenario Losses { assume w.flow_in == 1940 run 5 min ask w.condition }
+"""
+
+
+class SignalLanguageTests(unittest.TestCase):
+    def _compile(self, source: str = SOURCE):
+        from pulse_spatial.compiler import compile_pulse
+
+        return compile_pulse(source, "<test>")
+
+    def test_a_signal_is_settled_before_any_sample(self):
+        model = self._compile()
+        self.assertEqual(model.world.values[("w", "differential")], 0)
+
+    def test_either_input_can_drive_the_rule(self):
+        model = self._compile()
+        self.assertEqual(model.run_scenario("Returns").answers[0].value, "Influx")
+        self.assertEqual(model.run_scenario("Losses").answers[0].value, "Influx")
+
+    def test_a_signal_may_not_be_assigned_by_an_instance(self):
+        from pulse_spatial.compiler import PulseModelError
+
+        source = SOURCE.replace("flow_out = 2000", "flow_out = 2000\n  differential = 0")
+        with self.assertRaisesRegex(PulseModelError, "unknown member"):
+            self._compile(source)
+
+    def test_a_signal_may_not_be_assumed_by_a_scenario(self):
+        from pulse_spatial.compiler import PulseModelError
+
+        source = SOURCE.replace("assume w.flow_out == 2060", "assume w.differential == 60")
+        # The member exists, so "unknown member" would be misleading; the error
+        # has to say why it cannot be assumed and what to do instead.
+        with self.assertRaisesRegex(PulseModelError, "assume those instead"):
+            self._compile(source)
+
+    def test_a_signal_may_not_collide_with_a_declared_member(self):
+        from pulse_spatial.compiler import PulseModelError
+
+        source = SOURCE.replace(
+            "signal Well.differential =", "signal Well.flow_in ="
+        )
+        with self.assertRaisesRegex(PulseModelError, "collides"):
+            self._compile(source)
+
+    def test_an_unknown_function_is_named_in_the_error(self):
+        from pulse_spatial.compiler import PulseModelError
+
+        source = SOURCE.replace("difference(flow_out, flow_in)", "ratio(flow_out, flow_in)")
+        with self.assertRaisesRegex(PulseModelError, "known functions are"):
+            self._compile(source)
+
+    def test_arity_is_checked(self):
+        from pulse_spatial.compiler import PulseModelError
+
+        source = SOURCE.replace("difference(flow_out, flow_in)", "difference(flow_out)")
+        with self.assertRaisesRegex(PulseModelError, "takes 2 argument"):
+            self._compile(source)
+
+    def test_a_signal_over_a_non_numeric_member_is_refused(self):
+        from pulse_spatial.compiler import PulseModelError
+
+        source = SOURCE.replace(
+            "difference(flow_out, flow_in)", "difference(position, flow_in)"
+        )
+        with self.assertRaisesRegex(PulseModelError, "rather than numeric"):
+            self._compile(source)
+
+    def test_a_zone_over_a_signal_may_not_claim_a_unit(self):
+        from pulse_spatial.compiler import PulseModelError
+
+        source = SOURCE.replace(
+            "range [-1000, 0]", 'range [-1000, 0] unit "L/min"'
+        )
+        with self.assertRaisesRegex(PulseModelError, "carries none"):
+            self._compile(source)
+
+    def test_a_signal_may_read_an_earlier_signal(self):
+        source = SOURCE.replace(
+            "zone Balanced",
+            "signal Well.doubled = difference(differential, flow_in)\nzone Balanced",
+        )
+        model = self._compile(source)
+        self.assertIn(("w", "doubled"), model.world.values)
+
+
 if __name__ == "__main__":
     unittest.main()
