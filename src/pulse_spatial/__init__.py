@@ -9,6 +9,13 @@ from .compiler import (
     compile_pulse,
     load_pulse,
 )
+from .derived import (
+    Derivation,
+    DerivationError,
+    DerivationSet,
+    difference,
+    rate_of_change,
+)
 from .domains import (
     CROSSING_PREDICATE,
     PREDICATE_COVERED_BY,
@@ -83,8 +90,13 @@ __all__ = [
     "CompiledModel",
     "CrossViewValidation",
     "DEFAULT_BASE_IRI",
+    "Derivation",
+    "DerivationError",
+    "DerivationSet",
     "Domain",
     "DomainError",
+    "difference",
+    "rate_of_change",
     "EventKind",
     "LatePolicy",
     "LateSampleError",

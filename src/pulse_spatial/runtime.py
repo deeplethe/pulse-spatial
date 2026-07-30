@@ -124,9 +124,12 @@ class SpatialRuntime:
         world: SpatialWorld,
         rules: Iterable[GeofenceRule] = (),
         declared_subjects: Iterable[str] | None = None,
+        sample_time: datetime | None = None,
     ) -> None:
         self.world = world
         self.rules = tuple(rules)
+        #: Supplied by the temporal runtime so a rate can measure its interval.
+        self._sample_time = sample_time
         self.declared_subjects = (
             None if declared_subjects is None else frozenset(declared_subjects)
         )
@@ -145,6 +148,17 @@ class SpatialRuntime:
             subject, self.world.member_for_role(subject, POSITION_ROLE), target
         )
 
+    def _touches(self, condition: Condition, subject: str, member: str) -> bool:
+        """Whether sampling ``member`` can change ``condition``.
+
+        Sampling a member also refreshes everything derived from it, so the
+        frame property quantifies over the dependency closure rather than over
+        the sampled member alone.
+        """
+
+        affected = self.world.derivations.affects(member)
+        return any(condition.mentions(name) for name in affected)
+
     def update(self, subject: str, member: str, target: object) -> tuple[GeofenceEvent, ...]:
         """Sample one signal and derive the crossings it causes.
 
@@ -156,7 +170,7 @@ class SpatialRuntime:
             raise ValueError(f"Unknown declared subject: {subject!r}")
         source = self.world.values.get((subject, member))
         if source is None:
-            self.world.values[(subject, member)] = target
+            self.world.commit_sample(subject, member, target, self._sample_time)
             return ()
         domain = domain_for_value(source)
         domain.require_compatible_update(subject, source, target)
@@ -167,7 +181,7 @@ class SpatialRuntime:
             rule
             for rule in self.rules
             if rule.subject == subject
-            and self.condition_for_rule(rule).mentions(member)
+            and self._touches(self.condition_for_rule(rule), subject, member)
         ]
         before = {
             rule.name: self.condition_for_rule(rule).evaluate(self.world, subject)
@@ -187,7 +201,7 @@ class SpatialRuntime:
             elif was_inside and not is_inside:
                 events.append(GeofenceEvent(EventKind.LEAVES, subject, zone_name))
 
-        self.world.values[(subject, member)] = target
+        self.world.commit_sample(subject, member, target, self._sample_time)
         # Every condition is re-read once, before any rule writes, matching the
         # previous contract in which the triggering events were computed once.
         after = {
@@ -280,6 +294,10 @@ class TemporalSpatialRuntime:
         }
         self._rules_by_specification = rules_by_name
         self._pending: dict[str, _PendingSustainedEvent] = {}
+
+    def _touches(self, condition: Condition, subject: str, member: str) -> bool:
+        affected = self.world.derivations.affects(member)
+        return any(condition.mentions(name) for name in affected)
 
     def condition_for_rule(self, rule: GeofenceRule) -> Condition:
         return _condition_for(
@@ -408,13 +426,13 @@ class TemporalSpatialRuntime:
             for specification in self.specifications
             if specification.subject == subject
         ]
-        watched = [item for item in watched if item[1].mentions(member)]
+        watched = [item for item in watched if self._touches(item[1], subject, member)]
         immediate = [
             (rule, self.condition_for_rule(rule))
             for rule in self.immediate_rules
             if rule.subject == subject
         ]
-        immediate = [item for item in immediate if item[1].mentions(member)]
+        immediate = [item for item in immediate if self._touches(item[1], subject, member)]
         before = {
             specification.name: condition.evaluate(self.world, subject)
             for specification, condition in watched
@@ -430,6 +448,7 @@ class TemporalSpatialRuntime:
         instantaneous = SpatialRuntime(
             self.world,
             declared_subjects=self.declared_subjects,
+            sample_time=observed_at,
         ).update(subject, member, target)
 
         after = {

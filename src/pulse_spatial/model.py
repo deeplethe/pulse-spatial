@@ -15,6 +15,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 
+from .derived import DerivationSet
 from .domains import (
     PREDICATE_COVERED_BY,
     PREDICATE_INSIDE,
@@ -222,6 +223,11 @@ class SpatialWorld:
     values: dict[tuple[str, str], Any]
     roles: dict[tuple[str, str], str]
     observations: list[LocationObservation]
+    derivations: DerivationSet
+    #: Each member's value and instant at its previous sample, which is what a
+    #: rate reads.  Written only when a member is sampled, never when a derived
+    #: value is refreshed.
+    history: dict[tuple[str, str], tuple[Any, datetime]]
 
     def __init__(
         self,
@@ -232,7 +238,11 @@ class SpatialWorld:
         values: dict[tuple[str, str], Any] | None = None,
         roles: dict[tuple[str, str], str] | None = None,
         zones: dict[str, Zone] | None = None,
+        derivations: DerivationSet | None = None,
+        history: dict[tuple[str, str], tuple[Any, datetime]] | None = None,
     ) -> None:
+        self.derivations = derivations or DerivationSet()
+        self.history = dict(history or {})
         self.zones = dict(zones or {})
         for name, spec in (regions or {}).items():
             self.zones[name] = Zone(name, spec)
@@ -289,7 +299,28 @@ class SpatialWorld:
             values=dict(self.values),
             roles=dict(self.roles),
             observations=list(self.observations),
+            derivations=self.derivations,
+            history=dict(self.history),
         )
+
+    def commit_sample(
+        self,
+        subject: str,
+        member: str,
+        value: Any,
+        observed_at: datetime | None = None,
+    ) -> None:
+        """Store a sampled value, then refresh everything derived from it.
+
+        Derived members are settled before any caller reads a condition, so a
+        condition never sees a value left over from the previous sample.
+        """
+
+        self.values[(subject, member)] = value
+        if self.derivations:
+            self.derivations.recompute(self.values, subject, self.history, observed_at)
+        if observed_at is not None:
+            self.history[(subject, member)] = (value, observed_at)
 
     def assert_position(self, subject: str, value: Point) -> None:
         if not subject:
