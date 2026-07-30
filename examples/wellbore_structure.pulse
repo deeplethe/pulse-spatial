@@ -1,0 +1,53 @@
+// Relations between entities, restored.
+//
+// PULSE v0.1 accepted a member typed by another entity and projected it as an
+// OWL object property. The current language had lost that, which left it
+// unable to state the most basic ontological fact about a well: which well a
+// wellbore belongs to.
+model WellboreStructure version "0.1"
+
+crs C = "http://www.opengis.net/def/crs/OGC/1.3/CRS84"
+
+entity Field {
+  property name: String
+  state status oneof [Producing, Suspended]
+}
+
+entity Well {
+  property name: String
+  property field: Field
+  state condition oneof [Drilling, Idle]
+}
+
+entity Wellbore {
+  property position: Point crs C
+  property measured_depth: Decimal unit "m"
+  property parent: Well
+  state phase oneof [Open, Cased]
+}
+
+instance jinxi: Field {
+  name = "Jinxi"
+  status = Producing
+}
+
+instance jx_101: Well {
+  name = "JX-101"
+  field = jinxi
+  condition = Drilling
+}
+
+// A sidetrack points at the same well as its parent bore.
+instance jx_101_main: Wellbore {
+  position = point(121.50, 31.20)
+  measured_depth = 3200
+  parent = jx_101
+  phase = Cased
+}
+
+instance jx_101_c1: Wellbore {
+  position = point(121.501, 31.201)
+  measured_depth = 2850
+  parent = jx_101
+  phase = Open
+}

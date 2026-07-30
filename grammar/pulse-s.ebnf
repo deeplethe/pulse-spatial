@@ -80,6 +80,9 @@ value               = scalar | geometry ;
 
 reference           = identifier, ".", identifier ;
 type_reference      = identifier, ".", identifier ;
+(* An entity name in this position declares a relation rather than a scalar:
+   the member holds another instance of that entity, and projects as an OWL
+   object property. *)
 scalar_type         = "String" | "Integer" | "Decimal" | "Boolean"
                     | identifier ;
 geometry_type       = "Point" | "LineString" | "Polygon" | "Trajectory" ;

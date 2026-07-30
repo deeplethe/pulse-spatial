@@ -54,6 +54,21 @@ class LocationObservation:
 
 
 @dataclass(frozen=True, slots=True)
+class Link:
+    """A relation to another instance.
+
+    Wrapped rather than stored as a bare identifier so that no value domain
+    claims it: a relation target is a name, but it is not a categorical state
+    value and must not be mistaken for one by `domain_for_value`.
+    """
+
+    target: str
+
+    def __str__(self) -> str:
+        return self.target
+
+
+@dataclass(frozen=True, slots=True)
 class Zone:
     """A named region of one signal's value space.
 

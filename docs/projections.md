@@ -73,6 +73,11 @@ do not belong to:
   `pulse:Signal` carrying `pulse:subject`, `pulse:member`, `pulse:value`, and
   `pulse:modality pulse:Asserted`.
 
+A relation is the exception, and the one member that maps onto a standard term
+directly. A member typed by another entity is an OWL object property, so it
+projects as a plain triple between the two instance resources rather than as a
+PULSE-native signal.
+
 A spatial region keeps its GeoSPARQL projection and is not duplicated as a
 `pulse:Zone`. Positions and states likewise keep `geo:asWKT` and `pulse:state`
 and are not repeated as generic signals.

@@ -13,6 +13,7 @@ from .model import (
     POSITION_ROLE,
     STATE_ROLE,
     GeofenceConstraint,
+    Link,
     LocationObservation,
     SpatialWorld,
 )
@@ -245,6 +246,31 @@ def _zone_blocks(world: SpatialWorld, base_iri: str) -> list[str]:
     return blocks
 
 
+def _link_blocks(world: SpatialWorld, base_iri: str) -> list[str]:
+    """Project relations between instances.
+
+    A relation is the one member that maps onto a standard term directly: it is
+    an OWL object property, so it is projected as a plain triple between the two
+    instance resources rather than as a PULSE-native signal.
+    """
+
+    blocks = []
+    for (subject, member), value in sorted(
+        (item for item in world.values.items() if isinstance(item[1], Link)),
+        key=lambda item: item[0],
+    ):
+        blocks.append(
+            _block(
+                _iri(base_iri, "instance", subject),
+                (
+                    f"<{_iri(base_iri, 'property', member)}> "
+                    f"<{_iri(base_iri, 'instance', value.target)}>",
+                ),
+            )
+        )
+    return blocks
+
+
 def _signal_blocks(world: SpatialWorld, base_iri: str) -> list[str]:
     """Project asserted signal values that the role views do not already carry.
 
@@ -259,7 +285,10 @@ def _signal_blocks(world: SpatialWorld, base_iri: str) -> list[str]:
         for role in (POSITION_ROLE, STATE_ROLE)
     }
     blocks = []
-    for (subject, member), value in sorted(world.values.items()):
+    for (subject, member), value in sorted(
+        (item for item in world.values.items() if not isinstance(item[1], Link)),
+        key=lambda item: item[0],
+    ):
         if (subject, member) in covered:
             continue
         blocks.append(
@@ -323,6 +352,7 @@ def project_data_graph(
         for name, state in sorted(world.states.items())
     )
     blocks.extend(_zone_blocks(world, base_iri))
+    blocks.extend(_link_blocks(world, base_iri))
     blocks.extend(_signal_blocks(world, base_iri))
     observation_graph = _observation_graph(world, base_iri)
     if observation_graph:

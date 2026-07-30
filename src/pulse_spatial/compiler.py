@@ -38,6 +38,7 @@ from .model import (
     POSITION_ROLE,
     STATE_ROLE,
     GeofenceConstraint,
+    Link,
     Zone,
     LocationObservation,
     SpatialViolation,
@@ -333,6 +334,8 @@ def compile_document(document: ModelDocument) -> CompiledModel:
 
     entities = _index_unique(document.entities, "entity")
     entity_members = {name: _entity_members(entity) for name, entity in entities.items()}
+    #: (entity, member) -> the entity a relation points at.
+    relation_targets: dict[tuple[str, str], str] = {}
     zone_declarations = _index_unique(document.zones, "zone")
     for name in zone_declarations:
         if name in region_declarations:
@@ -364,6 +367,16 @@ def compile_document(document: ModelDocument) -> CompiledModel:
             raise PulseModelError(
                 f"entity {entity_name!r} may have at most one Point property in this slice"
             )
+        # A member typed by another entity is a relation, projected as an OWL
+        # object property.  It carries no unit and no CRS.
+        for member in entity.properties:
+            if member.type_name not in entities:
+                continue
+            if member.unit is not None or member.crs is not None:
+                raise PulseModelError(
+                    f"relation {entity_name}.{member.name} cannot declare a unit or CRS"
+                )
+            relation_targets[(entity_name, member.name)] = member.type_name
         if spatial:
             member = spatial[0]
             if member.crs is None:
@@ -540,6 +553,7 @@ def compile_document(document: ModelDocument) -> CompiledModel:
     instance_entities: dict[str, str] = {}
     instance_values: dict[tuple[str, str], object] = {}
     scalar_values: dict[tuple[str, str], object] = {}
+    pending_links: list[tuple[str, str, str, str]] = []
     positions: dict[str, Point] = {}
     states: dict[str, str] = {}
     for instance_name, instance in instances.items():
@@ -583,6 +597,21 @@ def compile_document(document: ModelDocument) -> CompiledModel:
                 )
                 positions[instance_name] = compiled_value
                 instance_values[(instance_name, member.name)] = compiled_value
+            elif (instance.entity, member.name) in relation_targets:
+                if not isinstance(value, str):
+                    raise PulseModelError(
+                        f"{instance_name}.{member.name} must name an instance of "
+                        f"{member.type_name!r}"
+                    )
+                # Targets are resolved after every instance is known, so a
+                # relation may point forwards as well as backwards.
+                pending_links.append((instance_name, member.name, value, member.type_name))
+                link = Link(value)
+                instance_values[(instance_name, member.name)] = link
+                # Relations are authoritative facts, so they belong in the world
+                # and in the projected graph alongside the other members.
+                scalar_values[(instance_name, member.name)] = link
+                continue
             else:
                 if isinstance(value, GeometryLiteral):
                     raise PulseModelError(
@@ -603,6 +632,18 @@ def compile_document(document: ModelDocument) -> CompiledModel:
                 )
             states[instance_name] = value
             instance_values[(instance_name, state.name)] = value
+
+    for owner, member_name, target, expected in pending_links:
+        if target not in instances:
+            raise PulseModelError(
+                f"{owner}.{member_name} names unknown instance {target!r}"
+            )
+        actual = instance_entities[target]
+        if actual != expected:
+            raise PulseModelError(
+                f"{owner}.{member_name} requires an instance of {expected!r}, but "
+                f"{target!r} is a {actual!r}"
+            )
 
     # Bind each instance's declared member names to the position and state
     # roles, so the role views resolve to the model's own vocabulary rather
