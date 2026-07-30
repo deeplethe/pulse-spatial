@@ -162,6 +162,33 @@ def signalAdvance
         clock := time }
       (dueEvents x.pending time)
 
+/-- Advance across a schedule of windowed-aggregate breakpoints.
+
+Each scheduled instant runs the same step an advance already ran, and then
+replaces the bits of the windowed members.  Reusing the per-step order rather
+than introducing a second one is the point: a time-driven step is a
+sample-driven step without the sample. -/
+def signalAdvanceOver
+    (env : SignalEnv) (x : SignalConfig) (windowed : List Id) :
+    List (Time × (Id → Id → Bool)) → Time → SignalOutcome
+  | [], target => signalAdvance env x target
+  | (instant, bits) :: rest, target =>
+      match signalAdvance env x instant with
+      | .error source => .error source
+      | .ok next trace =>
+          match
+            signalAdvanceOver env
+              { next with assignment := updateTouched next.assignment windowed bits }
+              windowed rest target with
+          | .error source => .error source
+          | .ok final restTrace => .ok final (trace ++ restTrace)
+
+/-- With no breakpoint in the interval the two coincide, so adding windowed
+aggregates does not change what an advance did before. -/
+theorem signalAdvanceOver_nil
+    (env : SignalEnv) (x : SignalConfig) (windowed : List Id) (target : Time) :
+    signalAdvanceOver env x windowed [] target = signalAdvance env x target := rfl
+
 inductive SignalAction where
   | sample (member : Id) (bits : Id → Bool) (time : Time)
   | advance (to : Time)
@@ -412,6 +439,75 @@ theorem applyCompositeImmediates_quiet_outside
       simp only [applyCompositeImmediates, List.foldl_cons,
         applyCompositeImmediate_no_start quiet]
       exact inductionHypothesis (fun r member => absent r (by simp [member]))
+
+/-! ### Advancing time over a schedule
+
+A windowed aggregate changes with no sample at all, when a value leaves its
+window.  That is the one way a condition can flip without an action, and it is
+why an advance is no longer inert on the assignment.
+
+The instants at which it can happen are known in advance -- an entry recorded at
+`t` leaves at `t + W`, and a windowed average changes slope only at a sample or
+a sample plus the window -- so the runtime walks a finite schedule.  Modelling
+that schedule as a list of bit updates, each touching only the windowed members,
+is enough to state why walking it is sound.
+
+Nothing here needs to know what a window is.  An advance is an update whose
+touched set is the windowed members, so the frame results already proved apply
+unchanged; what is new is that they compose along the schedule. -/
+
+def advanceWindows (windowed : List Id) (σ : Assignment) :
+    List (Id → Id → Bool) → Assignment
+  | [] => σ
+  | bits :: rest => advanceWindows windowed (updateTouched σ windowed bits) rest
+
+/-- An advance with no breakpoint in the interval changes nothing.  This is what
+licenses walking a finite schedule instead of re-evaluating continuously: away
+from the scheduled instants there is nothing to re-evaluate. -/
+theorem advanceWindows_nil (windowed : List Id) (σ : Assignment) :
+    advanceWindows windowed σ [] = σ := rfl
+
+/-- However long the schedule, an advance touches only windowed members. -/
+theorem advanceWindows_updatesOutside
+    (windowed : List Id) (σ : Assignment) (schedule : List (Id → Id → Bool)) :
+    UpdatesOutside σ (advanceWindows windowed σ schedule) windowed := by
+  induction schedule generalizing σ with
+  | nil => intro n z _; rfl
+  | cons bits rest inductionHypothesis =>
+      intro n z absent
+      simp only [advanceWindows]
+      rw [updateTouched_updatesOutside σ windowed bits n z absent]
+      exact inductionHypothesis _ n z absent
+
+/-- A condition reading no windowed member keeps its value across an advance,
+whatever happens at the scheduled instants. -/
+theorem evalCondition_stable_during_advance
+    {c : Condition} {σ : Assignment} {windowed : List Id}
+    {schedule : List (Id → Id → Bool)}
+    (absent : mentionsAny c windowed = false) :
+    evalCondition c σ = evalCondition c (advanceWindows windowed σ schedule) :=
+  evalCondition_stable_outside
+    (advanceWindows_updatesOutside windowed σ schedule)
+    (not_mentionsAny_forall absent)
+
+/-- Consequently such a condition neither starts nor cancels during an advance,
+so the runtime may skip it there exactly as it does at a sample. -/
+theorem no_flip_during_advance
+    {c : Condition} {σ : Assignment} {windowed : List Id}
+    {schedule : List (Id → Id → Bool)}
+    (absent : mentionsAny c windowed = false) :
+    ¬ Starts c σ (advanceWindows windowed σ schedule) ∧
+      ¬ Cancels c σ (advanceWindows windowed σ schedule) :=
+  no_flip_outside (advanceWindows_updatesOutside windowed σ schedule) absent
+
+/-- And no monitor is created during such an advance. -/
+theorem startComposite_empty_during_advance
+    {state : RuleState} {rules : List ConditionRule} {σ : Assignment}
+    {windowed : List Id} {schedule : List (Id → Id → Bool)} {time : Time}
+    (absent : ∀ rule ∈ rules, mentionsAny rule.condition windowed = false) :
+    startComposite state rules σ (advanceWindows windowed σ schedule) time = [] :=
+  startComposite_empty_outside
+    (advanceWindows_updatesOutside windowed σ schedule) absent
 
 /-! ### Monitor creation observes the pre-immediate state
 

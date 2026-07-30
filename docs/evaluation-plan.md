@@ -44,6 +44,7 @@ must not be reported as evidence for another.
 | E16 | Conjunctive guard algebra, joint clock frame property, and the whole of one sample: monitor creation, emission, within-sample ordering, immediate pass | Lean 4.30.0 over an abstract membership assignment | Executed | Conservativity of conditions over crossings, soundness of restricting re-evaluation to mentioning conditions, cancellation by any conjunct, exact composite deadline, emission only after a reached deadline and at most once, mutual exclusion of start and cancel, and the pre-immediate state seen by monitor creation; the immediate fold is not characterized and no Python-refinement claim is made |
 | E17 | 128-case two-signal grid: final state, live monitor count, sustained emissions | Lean 4.30.0 `PulseFormal.Signals` executable kernel vs the production Python runtime | Executed | Exact observable agreement of the condition-driven lifecycle over the declared finite grid; not a refinement theorem and not a claim about instantaneous crossings |
 | E18 | All arrival permutations of fixed spatial and numeric streams under a bounded reorder buffer | The same samples fed to the runtime directly in event order | Executed | Arrival-order independence for conflict-free streams reordered within the declared lateness; no delivery, progress, throughput, or durability claim |
+| E20 | Windowed counts and time-weighted averages; frame property extended to time advance | Lean 4.30.0 over an abstract schedule of breakpoints | Executed | An advance touches only windowed members and changes nothing between breakpoints, so walking a finite schedule is sound; no claim that the schedule computed by the runtime is the right one, which rests on tests |
 | E19 | 128-case derived-member grid: every sample is of an input while the rule reads only the member derived from it | Lean 4.30.0 `signalSampleTouched` vs the production Python runtime with a real `difference` | Executed | Exact observable agreement of the dependency-closure lifecycle over the declared finite grid; the Python bits come from values while the Lean kernel takes them as given, and it is not a refinement theorem |
 
 ## Current E3 protocol
@@ -97,6 +98,13 @@ are excluded because the current language slice cannot represent them.
 - Report exact mismatch counts and samples, not only aggregate event counts.
 - Do not call E2 or E3 GeoSPARQL conformance tests.
 - Do not call E4 an OGC or GeoSPARQL conformance suite.
+- State E20's boundary precisely. What is proved is that an advance touching
+  only windowed members changes nothing away from its breakpoints, so walking a
+  finite schedule is sound. What is *not* proved is that the schedule the
+  runtime computes contains every instant it should: that the crossing of a
+  time-weighted average is solved correctly rests on tests, not on a theorem.
+  The mechanization is about the shape of an advance, not about the arithmetic
+  of a mean.
 - Report E19 as a test of the dependency closure specifically: the rule never
   names the sampled member, so a runtime filtering on the named member alone
   would leave every case inert. State that the grid yields six distinct

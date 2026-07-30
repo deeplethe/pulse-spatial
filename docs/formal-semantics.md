@@ -428,6 +428,28 @@ sample:
   `applyCompositeImmediates_quiet_of_not_mentions` extends the frame property
   through the whole pass.
 
+**Advancing time.** A windowed aggregate changes with no sample at all, when a
+value leaves its window, so an advance is no longer inert on the assignment.
+`advanceWindows` models the schedule as a list of bit updates, each touching only
+the windowed members, and:
+
+- `advanceWindows_nil` — an advance with no breakpoint in the interval changes
+  nothing, which is what licenses walking a finite schedule rather than
+  re-evaluating continuously;
+- `advanceWindows_updatesOutside` — however long the schedule, an advance
+  touches only windowed members;
+- `evalCondition_stable_during_advance`, `no_flip_during_advance`, and
+  `startComposite_empty_during_advance` — a condition reading no windowed member
+  keeps its value across the whole advance, so the runtime may skip it there
+  exactly as it does at a sample.
+
+Nothing in these needs to know what a window is. An advance is an update whose
+touched set is the windowed members, so the frame results already proved apply
+unchanged; what is new is that they compose along the schedule.
+`signalAdvanceOver` carries the same shape in the executable kernel, and
+`signalAdvanceOver_nil` shows the previous advance is its empty-schedule case,
+so adding windowed aggregates does not change what an advance did before.
+
 The executable kernel samples a set of members rather than one:
 `signalSampleTouched` replaces the bits of everything a sample touches, its
 input together with whatever is computed from it. `updateTouched_updatesOutside`
