@@ -160,8 +160,7 @@ class SpatialRuntime:
 
         slots = condition.reads(self.world, owner)
         return any(
-            (subject, name) in slots
-            for name in self.world.derivations.affects(member)
+            (subject, name) in slots for name in self.world.affects(member)
         )
 
     def update(self, subject: str, member: str, target: object) -> tuple[GeofenceEvent, ...]:
@@ -210,6 +209,19 @@ class SpatialRuntime:
                 events.append(GeofenceEvent(EventKind.LEAVES, subject, zone_name))
 
         self.world.commit_sample(subject, member, target, self._sample_time)
+        if self.world.windows and self._sample_time is not None:
+            # A crossing is what a windowed count counts, so it is recorded
+            # here, after the sample is committed and before conditions read.
+            for event in events:
+                self.world.windows.record(
+                    self.world.window_entries,
+                    self.world.values,
+                    event.subject,
+                    member,
+                    event.region,
+                    event.kind is EventKind.ENTERS,
+                    self._sample_time,
+                )
         # Every condition is re-read once, before any rule writes, matching the
         # previous contract in which the triggering events were computed once.
         after = {
@@ -308,8 +320,7 @@ class TemporalSpatialRuntime:
     ) -> bool:
         slots = condition.reads(self.world, owner)
         return any(
-            (subject, name) in slots
-            for name in self.world.derivations.affects(member)
+            (subject, name) in slots for name in self.world.affects(member)
         )
 
     def condition_for_rule(self, rule: GeofenceRule) -> Condition:
@@ -353,6 +364,71 @@ class TemporalSpatialRuntime:
         _require_aware(target_time, "Target time")
         if target_time < self.current_time:
             raise ValueError("Temporal runtime cannot move backwards")
+        if not self.world.windows:
+            return self._advance_step(target_time)
+        # With windowed counts a condition can flip with no sample at all, when
+        # an entry leaves its window.  Those instants are known in advance, so
+        # the advance walks a finite schedule rather than re-evaluating
+        # continuously or on a tick.
+        emitted: list[SustainedGeofenceEvent] = []
+        for instant in self.world.windows.breakpoints(
+            self.world.window_entries, self.current_time, target_time
+        ):
+            emitted.extend(self._advance_step(instant))
+            self._settle_windows(instant)
+        emitted.extend(self._advance_step(target_time))
+        self._settle_windows(target_time)
+        return tuple(emitted)
+
+    def _settle_windows(self, instant: datetime) -> None:
+        """Expire counts at ``instant`` and run the lifecycle they may flip.
+
+        The per-sample order is reused with the sample omitted: conditions are
+        read before and after, then cancellation precedes creation, then
+        immediate rules.  There is one ordering contract, not two.
+        """
+
+        watched = [
+            (item, self.condition_for_specification(item))
+            for item in self.specifications
+        ]
+        immediate = [(rule, self.condition_for_rule(rule)) for rule in self.immediate_rules]
+        before = {
+            item.name: condition.evaluate(self.world, item.subject)
+            for item, condition in watched
+        }
+        before_immediate = [
+            condition.evaluate(self.world, rule.subject) for rule, condition in immediate
+        ]
+        changed = self.world.windows.expire(
+            self.world.window_entries, self.world.values, instant
+        )
+        if not changed:
+            return
+        after = {
+            item.name: condition.evaluate(self.world, item.subject)
+            for item, condition in watched
+        }
+        for item, _ in watched:
+            if before[item.name] and not after[item.name]:
+                self._pending.pop(item.name, None)
+        for item, _ in watched:
+            if before[item.name] or not after[item.name]:
+                continue
+            rule = self._rules_by_specification.get(item.name)
+            if rule is not None and self.world.states.get(rule.subject) != rule.from_state:
+                continue
+            self._pending[item.name] = _PendingSustainedEvent(item, instant, rule)
+        after_immediate = [
+            condition.evaluate(self.world, rule.subject) for rule, condition in immediate
+        ]
+        for position, (rule, _) in enumerate(immediate):
+            if self.world.states.get(rule.subject) != rule.from_state:
+                continue
+            if not before_immediate[position] and after_immediate[position]:
+                self.world.states[rule.subject] = rule.to_state
+
+    def _advance_step(self, target_time: datetime) -> tuple[SustainedGeofenceEvent, ...]:
         due = sorted(
             (
                 pending

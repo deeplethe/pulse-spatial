@@ -23,6 +23,7 @@ from .domains import (
     membership,
 )
 from .geometry import Point, Polygon
+from .windows import WindowSet
 
 #: Role names.  A role is a language-level position ("the spatial signal of this
 #: object") that a concrete member name is bound to at compile time.
@@ -252,6 +253,9 @@ class SpatialWorld:
     #: rate reads.  Written only when a member is sampled, never when a derived
     #: value is refreshed.
     history: dict[tuple[str, str], tuple[Any, datetime]]
+    windows: WindowSet
+    #: Crossing instants still inside their window, per counted member.
+    window_entries: dict[tuple[str, str], list[datetime]]
 
     def __init__(
         self,
@@ -264,9 +268,15 @@ class SpatialWorld:
         zones: dict[str, Zone] | None = None,
         derivations: DerivationSet | None = None,
         history: dict[tuple[str, str], tuple[Any, datetime]] | None = None,
+        windows: WindowSet | None = None,
+        window_entries: dict[tuple[str, str], list[datetime]] | None = None,
     ) -> None:
         self.derivations = derivations or DerivationSet()
         self.history = dict(history or {})
+        self.windows = windows or WindowSet()
+        self.window_entries = {
+            key: list(value) for key, value in (window_entries or {}).items()
+        }
         self.zones = dict(zones or {})
         for name, spec in (regions or {}).items():
             self.zones[name] = Zone(name, spec)
@@ -325,7 +335,21 @@ class SpatialWorld:
             observations=list(self.observations),
             derivations=self.derivations,
             history=dict(self.history),
+            windows=self.windows,
+            window_entries=self.window_entries,
         )
+
+    def affects(self, member: str) -> frozenset[str]:
+        """Every member a sample of ``member`` can change.
+
+        The union of the derivation closure and the counts fed by crossings of
+        this member, which together are what the frame property quantifies over.
+        """
+
+        reached = set(self.derivations.affects(member))
+        for name in tuple(reached):
+            reached |= self.windows.affects(name)
+        return frozenset(reached)
 
     def commit_sample(
         self,
