@@ -270,6 +270,8 @@ class SpatialWorld:
     #: zones with a deadband, where the bit depends on the previous one.  A zone
     #: without one is a pure function of the value and stores nothing.
     membership_bits: dict[tuple[str, str, str], bool]
+    #: When each running total was last brought up to date.
+    total_marks: dict[tuple[str, str], datetime]
 
     def __init__(
         self,
@@ -286,6 +288,7 @@ class SpatialWorld:
         window_entries: dict[tuple[str, str], list[datetime]] | None = None,
         window_samples: dict[tuple[str, str], list[tuple[datetime, float]]] | None = None,
         membership_bits: dict[tuple[str, str, str], bool] | None = None,
+        total_marks: dict[tuple[str, str], datetime] | None = None,
     ) -> None:
         self.derivations = derivations or DerivationSet()
         self.history = dict(history or {})
@@ -297,6 +300,7 @@ class SpatialWorld:
             key: list(value) for key, value in (window_samples or {}).items()
         }
         self.membership_bits = dict(membership_bits or {})
+        self.total_marks = dict(total_marks or {})
         self.zones = dict(zones or {})
         for name, spec in (regions or {}).items():
             self.zones[name] = Zone(name, spec)
@@ -359,6 +363,7 @@ class SpatialWorld:
             window_entries=self.window_entries,
             window_samples=self.window_samples,
             membership_bits=self.membership_bits,
+            total_marks=self.total_marks,
         )
 
     def held_bit(self, subject: str, member: str, zone_name: str) -> bool | None:

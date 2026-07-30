@@ -52,6 +52,7 @@ from .windows import (
     WindowedExtreme,
     WindowError,
     WindowSet,
+    RunningTotal,
 )
 from .runtime import (
     EventKind,
@@ -77,7 +78,7 @@ _SIGNAL_FUNCTIONS = {"difference": 2, "rate": 1, "ratio": 2}
 #: Windowed aggregates, distinguished by taking an `over` window.  A count
 #: expresses a chattering alarm or a starts-per-hour rating; an average
 #: expresses an exposure limit.
-_WINDOW_FUNCTIONS = frozenset({"count", "average", "max", "min"})
+_WINDOW_FUNCTIONS = frozenset({"count", "average", "max", "min", "total"})
 
 
 @dataclass(frozen=True, slots=True)
@@ -423,6 +424,7 @@ def compile_document(document: ModelDocument) -> CompiledModel:
     derivations: list[Derivation] = []
     windowed_averages: list[WindowedAverage] = []
     windowed_extremes: list[WindowedExtreme] = []
+    running_totals: list[RunningTotal] = []
     #: Counts wait for the zone declarations, which are resolved after signals.
     pending_counts: list[tuple[str, str, str | None, bool, float, str]] = []
     for declaration in document.signals:
@@ -441,13 +443,19 @@ def compile_document(document: ModelDocument) -> CompiledModel:
             # One derivation set serves the whole model, so names are global.
             raise PulseModelError(f"duplicate signal name {declaration.name!r}")
         if declaration.function in _WINDOW_FUNCTIONS:
-            if declaration.window is None:
+            if declaration.function != "total" and declaration.window is None:
                 raise PulseModelError(
                     f"signal {declaration.name!r} needs an `over` window"
                 )
-            seconds = _duration_seconds(declaration.window)
+            if declaration.function == "total" and declaration.window is not None:
+                # A total accumulates from the first sample and never forgets,
+                # so a window would be meaningless rather than merely unused.
+                raise PulseModelError(
+                    f"signal {declaration.name!r} accumulates without a window"
+                )
+            seconds = _duration_seconds(declaration.window) or 0.0
             source = declaration.arguments[0]
-            if declaration.function in {"average", "max", "min"}:
+            if declaration.function in {"average", "max", "min", "total"}:
                 member = next(
                     (item for item in entity.properties if item.name == source), None
                 )
@@ -467,6 +475,8 @@ def compile_document(document: ModelDocument) -> CompiledModel:
                     windowed_averages.append(
                         WindowedAverage(declaration.name, source, seconds)
                     )
+                elif declaration.function == "total":
+                    running_totals.append(RunningTotal(declaration.name, source))
                 else:
                     windowed_extremes.append(
                         WindowedExtreme(
@@ -664,7 +674,9 @@ def compile_document(document: ModelDocument) -> CompiledModel:
             WindowedCount(name, source, zone_name, entering, seconds)
         )
     try:
-        window_set = WindowSet(windowed_counts, windowed_averages, windowed_extremes)
+        window_set = WindowSet(
+            windowed_counts, windowed_averages, windowed_extremes, running_totals
+        )
     except WindowError as error:
         raise PulseModelError(f"invalid windowed signals: {error}") from error
 

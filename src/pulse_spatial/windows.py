@@ -120,6 +120,30 @@ class WindowedExtreme:
         return timedelta(seconds=self.window_seconds)
 
 
+@dataclass(frozen=True, slots=True)
+class RunningTotal:
+    """The integral of a member since its first sample.
+
+    Rule B1 compares accumulated hole fill against expected displacement, which
+    is an accumulation with no window: it never forgets. That makes it simpler
+    than a windowed aggregate rather than harder -- no history is retained, only
+    a running figure and the instant it was last brought up to date.
+
+    Between samples the held value is constant, so the total is a straight line
+    and a threshold crossing is one division. No window means no expiry, so the
+    only breakpoints are the samples themselves.
+    """
+
+    name: str
+    member: str
+
+    def __post_init__(self) -> None:
+        if not self.name or not self.member:
+            raise WindowError("A running total requires a name and a member")
+        if self.name == self.member:
+            raise WindowError(f"running total {self.name!r} totals itself")
+
+
 def _held_over(
     samples: list[tuple[datetime, float]], window: timedelta, now: datetime
 ) -> list[float]:
@@ -175,6 +199,8 @@ class WindowSet:
         "_averaged_member",
         "_extremes",
         "_extreme_member",
+        "_totals",
+        "_total_member",
     )
 
     def __init__(
@@ -182,6 +208,7 @@ class WindowSet:
         counts: Iterable[WindowedCount] = (),
         averages: Iterable[WindowedAverage] = (),
         extremes: Iterable[WindowedExtreme] = (),
+        totals: Iterable[RunningTotal] = (),
     ) -> None:
         self._averages = tuple(averages)
         self._extremes = tuple(extremes)
@@ -193,8 +220,16 @@ class WindowSet:
         for item in self._extremes:
             extreme.setdefault(item.member, []).append(item)
         self._extreme_member = {key: tuple(value) for key, value in extreme.items()}
+        self._totals = tuple(totals)
+        running: dict[str, list[RunningTotal]] = {}
+        for item in self._totals:
+            running.setdefault(item.member, []).append(item)
+        self._total_member = {key: tuple(value) for key, value in running.items()}
         self._counts = tuple(counts)
-        names = [item.name for item in (*self._counts, *self._averages, *self._extremes)]
+        names = [
+            item.name
+            for item in (*self._counts, *self._averages, *self._extremes, *self._totals)
+        ]
         if len(names) != len(set(names)):
             raise WindowError("windowed aggregate names must be unique")
         by_member: dict[str, list[WindowedCount]] = {}
@@ -203,10 +238,15 @@ class WindowSet:
         self._by_member = {key: tuple(value) for key, value in by_member.items()}
 
     def __iter__(self):
-        return iter((*self._counts, *self._averages, *self._extremes))
+        return iter((*self._counts, *self._averages, *self._extremes, *self._totals))
 
     def __len__(self) -> int:
-        return len(self._counts) + len(self._averages) + len(self._extremes)
+        return (
+            len(self._counts)
+            + len(self._averages)
+            + len(self._extremes)
+            + len(self._totals)
+        )
 
     @property
     def names(self) -> frozenset[str]:
@@ -227,6 +267,13 @@ class WindowSet:
     def extremes_of(self, member: str) -> tuple[WindowedExtreme, ...]:
         return self._extreme_member.get(member, ())
 
+    def totals_of(self, member: str) -> tuple[RunningTotal, ...]:
+        return self._total_member.get(member, ())
+
+    @property
+    def totals(self) -> tuple[RunningTotal, ...]:
+        return self._totals
+
     def affects(self, member: str) -> frozenset[str]:
         """Return ``member`` together with the aggregates it feeds."""
 
@@ -236,6 +283,7 @@ class WindowSet:
                 *(item.name for item in self.observing(member)),
                 *(item.name for item in self.averaging(member)),
                 *(item.name for item in self.extremes_of(member)),
+                *(item.name for item in self.totals_of(member)),
             }
         )
 
@@ -422,6 +470,71 @@ class WindowSet:
                         offset = span * (level - low) / (high - low)
                         instants.add(start + timedelta(seconds=offset))
         return tuple(sorted(instant for instant in instants if after < instant <= until))
+
+    def accrue(
+        self,
+        values: dict[tuple[str, str], object],
+        marks: dict[tuple[str, str], datetime],
+        subject: str,
+        now: datetime,
+    ) -> None:
+        """Bring every running total up to ``now`` at its currently held value.
+
+        Called before a sample is committed, so the interval just ended is
+        credited to the value that was actually held during it, not to the one
+        replacing it.
+        """
+
+        for item in self._totals:
+            held = values.get((subject, item.member))
+            if not isinstance(held, (int, float)) or isinstance(held, bool):
+                continue
+            key = (subject, item.name)
+            mark = marks.get(key)
+            if mark is None:
+                values.setdefault(key, 0.0)
+                marks[key] = now
+                continue
+            if now <= mark:
+                continue
+            values[key] = float(values.get(key, 0.0)) + float(held) * (
+                now - mark
+            ).total_seconds()
+            marks[key] = now
+
+    def total_crossings(
+        self,
+        values: dict[tuple[str, str], object],
+        marks: dict[tuple[str, str], datetime],
+        thresholds: dict[tuple[str, str], tuple[float, ...]],
+        after: datetime,
+        until: datetime,
+    ) -> tuple[datetime, ...]:
+        """Instants at which a running total meets a threshold.
+
+        The held value is constant over the interval, so the total is a straight
+        line and the root is one division rather than a search.
+        """
+
+        instants: set[datetime] = set()
+        for item in self._totals:
+            for (subject, name), mark in marks.items():
+                if name != item.name:
+                    continue
+                held = values.get((subject, item.member))
+                if not isinstance(held, (int, float)) or isinstance(held, bool):
+                    continue
+                if held == 0:
+                    continue
+                start = float(values.get((subject, name), 0.0))
+                for level in thresholds.get((subject, name), ()):
+                    offset = (level - start) / float(held)
+                    if offset <= 0:
+                        continue
+                    instant = max(mark, after) + timedelta(seconds=offset)
+                    if after < instant <= until:
+                        instants.add(instant)
+        return tuple(sorted(instants))
 
     def initial_values(self, subjects: Iterable[str]) -> dict[tuple[str, str], object]:
         """A count with no crossings yet is zero, not absent.

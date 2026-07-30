@@ -230,6 +230,11 @@ class SpatialRuntime:
             elif was_inside and not is_inside:
                 events.append(GeofenceEvent(EventKind.LEAVES, subject, zone_name))
 
+        if self.world.windows.totals and self._sample_time is not None:
+            # Credit the interval just ended to the value held during it.
+            self.world.windows.accrue(
+                self.world.values, self.world.total_marks, subject, self._sample_time
+            )
         self.world.commit_sample(subject, member, target, self._sample_time)
         if self.world.windows and self._sample_time is not None:
             # Every member the sample reaches is offered, not just the sampled
@@ -424,7 +429,13 @@ class TemporalSpatialRuntime:
         """
 
         levels: dict[tuple[str, str], list[float]] = {}
-        averaged = {item.name for item in self.world.windows.averages}
+        averaged = {
+            item.name
+            for item in (
+                *self.world.windows.averages,
+                *self.world.windows.totals,
+            )
+        }
         for zone in self.world.zones.values():
             if zone.member not in averaged or not isinstance(zone.spec, Interval):
                 continue
@@ -453,6 +464,15 @@ class TemporalSpatialRuntime:
         instants |= set(
             windows.average_breakpoints(
                 self.world.window_samples, self.current_time, target_time
+            )
+        )
+        instants |= set(
+            windows.total_crossings(
+                self.world.values,
+                self.world.total_marks,
+                self._average_thresholds(),
+                self.current_time,
+                target_time,
             )
         )
         instants |= set(
@@ -490,20 +510,29 @@ class TemporalSpatialRuntime:
                 self.world.window_entries, self.world.values, instant
             )
         )
+        # Every aggregate is compared, not only the averages: a total or an
+        # extreme moving is just as capable of flipping a condition.
+        aggregates = self.world.windows.names
         previous = {
             key: value
             for key, value in self.world.values.items()
-            if key[1] in {item.name for item in self.world.windows.averages}
+            if key[1] in aggregates
         }
+        for owner in {key[0] for key in self.world.total_marks}:
+            self.world.windows.accrue(
+                self.world.values, self.world.total_marks, owner, instant
+            )
         self.world.windows.refresh_averages(
             self.world.window_samples, self.world.values, instant
         )
-        for owner in {key[0] for key in self.world.window_samples}:
+        for owner in {key[0] for key in self.world.window_samples} | {
+            key[0] for key in self.world.total_marks
+        }:
             self.world.resettle(owner)
         changed |= {
             key
             for key in set(previous) | set(self.world.values)
-            if key[1] in {item.name for item in self.world.windows.averages}
+            if key[1] in aggregates
             and previous.get(key) != self.world.values.get(key)
         }
         if not changed:

@@ -56,8 +56,18 @@ entity DrillString {
   state condition oneof [Free, Sticking]    // OWL object property
 }
 
-signal DrillString.torque_rate = rate(torque)   // computed from another member
-zone NormalTorque over DrillString.torque = range [0, 25] unit "kNm"
+// Members computed from others: instantaneously, or over a moving window.
+signal DrillString.torque_rate = rate(torque)
+signal DrillString.peak        = max(torque, over 10 min)
+signal DrillString.trough      = min(torque, over 10 min)
+signal DrillString.swing       = difference(peak, trough)
+signal Pump.starts             = count(enters(drive, Circulating), over 1 h)
+signal Pump.exposure           = average(rate, over 8 h)
+signal Pump.pumped             = total(rate)          // accumulates, no window
+
+// A deadband makes leaving and returning use different bounds, so a value
+// sitting on the boundary crosses once instead of on every sample.
+zone NormalTorque over DrillString.torque = range [0, 25] unit "kNm" deadband 1
 zone Circulating  over Pump.drive = oneof [Running]
 
 // A guard may leave the subject and follow a relation to reach another object.
@@ -72,8 +82,19 @@ intervals, and finite value sets are the three domains; the runtime and its
 safety results are written against the membership bit, not against geometry, so
 a domain is added by registering one rather than by changing the kernel.
 
-A **signal** is a member computed from others — a difference or a rate. It is
+A **signal** is a member computed from others. Instantaneous ones — a
+difference, a rate, a ratio — change only when an input is sampled. Windowed
+ones — a count of crossings, an average, an extreme, a running total — also
+change as values age out, with no sample at all. Their breakpoints are known in
+advance, so the runtime schedules them exactly and never re-evaluates on a tick;
+a threshold met between samples is solved for, not waited for. A signal is
 readable but never assignable, since its value follows from its inputs.
+
+A **deadband** makes a zone stateful: leaving uses the plain bounds and
+returning uses tightened ones. Without it a noisy value on a boundary crosses on
+every sample, and a duration-qualified rule cancels its own monitor each time, so
+a genuinely sustained excursion is never reported. The failure mode is a missed
+alarm rather than a repeated one.
 
 `examples/` carries the executable models these fragments come from, including
 [`stuck_pipe.pulse`](examples/stuck_pipe.pulse),

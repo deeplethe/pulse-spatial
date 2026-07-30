@@ -93,7 +93,14 @@ the restatement recorded. `missing` — not writable; the capability is named.
 | G1 | clean | `count(enters(drive, RunningZone), over 1 h)` |
 | G2 | clean | as G1 |
 
-**19 clean, 5 workaround, 3 missing, 2 out of scope.**
+**19 clean, 5 workaround, 3 missing, 2 out of scope**, as first attempted.
+
+Four of the five missing capabilities have since been built, which changes what
+several rows would now say: A10 becomes clean via `ratio`, and B1 and B2 become
+clean via `total`. The table above is left as first written, because the value
+of a collection like this is the record of what was missing when the rules were
+first met, not a running scoreboard. C1 remains a workaround, since variance is
+still absent.
 
 ## Capabilities the attempt found missing
 
@@ -109,8 +116,24 @@ Four, of which two were not predicted and one was designed but never built.
 2. **Integral or accumulator.** B1 and B2 compare accumulated volume against
    expected displacement. `docs/derived-signals-design.md` set integrals aside
    with averages; averages were then implemented and integrals were not.
-3. **Variance over a window.** C1's "erratic torque". Not piecewise constant
-   and not piecewise linear, so it is outside even the average machinery.
+
+   **Since implemented** as `total(x)`, and it turned out simpler than a
+   windowed aggregate rather than harder: an accumulation never forgets, so no
+   history is retained, only a running figure and the instant it was last
+   brought up to date. Between samples the held value is constant, so the total
+   is a straight line and a threshold crossing is one division.
+3. **Variance over a window.** C1's "erratic torque". Still missing, and the
+   only one of the five that is. `Var = avg(x squared) - avg(x) squared` is
+   computable once a product exists, but `avg(x) squared` is quadratic in time,
+   so its threshold crossing needs a quadratic root where the runtime solves
+   only linear ones. Building it would mean either adding that, or detecting
+   such crossings at breakpoints alone -- which would be a silent approximation
+   of exactly the kind this design refuses elsewhere. Left undone rather than
+   done approximately.
+
+   A partial answer exists today: `difference(max(x, over W), min(x, over W))`
+   gives the swing, which is how alarm configuration usually states the same
+   concern.
 4. **Windowed max and min.** Not in the table above because no collected rule
    states it plainly, but alarm configuration commonly compares maximum against
    minimum torque over an interval. These are piecewise constant, so the design
