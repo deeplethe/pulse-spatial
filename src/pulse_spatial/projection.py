@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Iterable
 from urllib.parse import quote, urlsplit
 
-from .geometry import Geometry, to_geosparql_wkt
+from .geometry import Geometry, Point, Polygon, to_geosparql_wkt
 from .model import (
     POSITION_ROLE,
     STATE_ROLE,
@@ -120,13 +120,19 @@ def _observation_block(
         predicates.append(
             f'pulse:accuracyMetres "{_number(observation.accuracy_m)}"^^xsd:decimal'
         )
-    return _block(observation_iri, predicates) + _block(
-        result_iri,
-        (
+    # SOSA is domain-neutral, so only the result changes shape: a position is a
+    # GeoSPARQL geometry, anything else is a typed literal.
+    if isinstance(observation.value, (Point, Polygon)):
+        result = (
             "a geo:Geometry, sosa:Result",
             f"geo:asWKT {_string(to_geosparql_wkt(observation.value))}^^geo:wktLiteral",
-        ),
-    )
+        )
+    else:
+        result = (
+            "a sosa:Result",
+            f"pulse:value {_literal(observation.value)}",
+        )
+    return _block(observation_iri, predicates) + _block(result_iri, result)
 
 
 def _observation_resources(world: SpatialWorld, base_iri: str) -> str:

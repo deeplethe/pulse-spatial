@@ -44,6 +44,14 @@ instance well_a: Well {
   condition = Normal
 }
 
+// Evidence about a scalar. The reading does not become the asserted flow rate;
+// accepting it stays a decision for the runner, exactly as for a position.
+observe well_a.flow_out = 2035 {
+  at "2026-07-30T02:10:00Z"
+  source flowmeter
+  confidence 0.9
+}
+
 // The pressure window, stated as the two margins it decomposes into.
 constraint PressureWindow {
   must coveredBy(well_a.margin_low, AbovePore)

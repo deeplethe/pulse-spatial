@@ -59,7 +59,11 @@ spatial_predicate   = "inside" | "coveredBy" ;
 
 instance            = "instance", identifier, ":", identifier, "{",
                       { identifier, "=", value }, "}" ;
-observation         = "observe", reference, "=", geometry, "{",
+(* Evidence is a role, not a datatype, so any property may carry it.  Accuracy
+   is expressed in metres and therefore applies only to a position; a scalar
+   observation declaring one is refused rather than reinterpreted.  Signals and
+   relations carry no evidence. *)
+observation         = "observe", reference, "=", value, "{",
                       "at", string, "source", identifier,
                       [ "confidence", number ],
                       [ "accuracy", number, distance_unit ], "}" ;

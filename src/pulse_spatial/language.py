@@ -115,7 +115,9 @@ class InstanceDecl:
 @dataclass(frozen=True, slots=True)
 class ObservationDecl:
     reference: Reference
-    value: GeometryLiteral
+    #: A position or a scalar.  Evidence is a role, not a datatype, so it is not
+    #: restricted to the member that happens to carry a geometry.
+    value: Value
     observed_at: str
     source: str
     confidence: float | None = None

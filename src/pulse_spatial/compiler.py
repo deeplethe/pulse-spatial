@@ -670,19 +670,33 @@ def compile_document(document: ModelDocument) -> CompiledModel:
     for instance_name in instances:
         derivation_set.recompute(world.values, instance_name)
     for observation in document.observations:
+        # Checked before resolution, so a signal is named as such rather than
+        # reported as an unknown member.
+        if derived_names.get(observation.reference.member) is not None:
+            raise PulseModelError(
+                f"observation target {observation.reference} is a signal: observe "
+                f"its inputs instead"
+            )
         entity_name = _require_instance_reference(
             observation.reference, instances, instance_entities, entity_members
         )
-        if spatial_members.get(entity_name) != observation.reference.member:
-            raise PulseModelError(
-                f"observation target {observation.reference} is not a Point property"
-            )
         member = next(
-            member
-            for member in entities[entity_name].properties
-            if member.name == observation.reference.member
+            (
+                item
+                for item in entities[entity_name].properties
+                if item.name == observation.reference.member
+            ),
+            None,
         )
-        assert member.crs is not None
+        if member is None:
+            raise PulseModelError(
+                f"observation target {observation.reference} is not a property"
+            )
+        if (entity_name, member.name) in relation_targets:
+            raise PulseModelError(
+                f"observation target {observation.reference} is a relation, which "
+                f"carries no evidence"
+            )
         try:
             observed_at = datetime.fromisoformat(observation.observed_at)
         except ValueError as error:
@@ -692,15 +706,41 @@ def compile_document(document: ModelDocument) -> CompiledModel:
         accuracy_m = observation.accuracy
         if accuracy_m is not None and observation.accuracy_unit == "km":
             accuracy_m *= 1000
+        is_spatial = spatial_members.get(entity_name) == observation.reference.member
+        if is_spatial:
+            if not isinstance(observation.value, GeometryLiteral):
+                raise PulseModelError(
+                    f"observation {observation.reference} requires a Point"
+                )
+            assert member.crs is not None
+            observed_value: object = _point(
+                observation.value,
+                crs_declarations[member.crs].iri,
+                f"observation {observation.reference}",
+            )
+        else:
+            if isinstance(observation.value, GeometryLiteral):
+                raise PulseModelError(
+                    f"observation {observation.reference} does not accept geometry"
+                )
+            if accuracy_m is not None:
+                # Accuracy is expressed in metres, so it means nothing for a
+                # scalar.  Refused rather than silently reinterpreted.
+                raise PulseModelError(
+                    f"observation {observation.reference} declares an accuracy, "
+                    f"which is expressed in metres and applies to positions"
+                )
+            _validate_scalar(
+                observation.value,
+                member.type_name,
+                f"observation {observation.reference}",
+            )
+            observed_value = observation.value
         try:
             world.record_observation(
                 LocationObservation(
                     observation.reference.owner,
-                    _point(
-                        observation.value,
-                        crs_declarations[member.crs].iri,
-                        f"observation {observation.reference}",
-                    ),
+                    observed_value,
                     observed_at,
                     observation.source,
                     observation.confidence,

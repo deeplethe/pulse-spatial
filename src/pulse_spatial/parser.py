@@ -352,7 +352,7 @@ class _Parser:
     def observation(self) -> ObservationDecl:
         reference = self.reference()
         self.expect("=")
-        value = self.geometry()
+        value = self.value()
         self.expect("{")
         self.expect("at")
         observed_at = self.string()

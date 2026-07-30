@@ -78,6 +78,11 @@ directly. A member typed by another entity is an OWL object property, so it
 projects as a plain triple between the two instance resources rather than as a
 PULSE-native signal.
 
+SOSA is domain-neutral, so an observation keeps its shape whatever it is about
+and only the result changes: a position becomes a GeoSPARQL geometry with
+`geo:asWKT`, and any other value becomes a `sosa:Result` carrying
+`pulse:value` as a typed literal.
+
 A spatial region keeps its GeoSPARQL projection and is not duplicated as a
 `pulse:Zone`. Positions and states likewise keep `geo:asWKT` and `pulse:state`
 and are not repeated as generic signals.

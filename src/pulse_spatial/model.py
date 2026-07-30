@@ -32,8 +32,17 @@ STATE_ROLE = "state"
 
 @dataclass(frozen=True, slots=True)
 class LocationObservation:
+    """Evidence about one member.
+
+    The name predates observations of anything but a position and is kept so
+    that existing callers and recorded results are undisturbed; the value may
+    now be a scalar. ``accuracy_m`` stays metres and therefore stays specific to
+    positions -- the compiler refuses it on a scalar observation rather than
+    reinterpreting the unit.
+    """
+
     subject: str
-    value: Point
+    value: Any
     observed_at: datetime
     source: str
     confidence: float | None = None
