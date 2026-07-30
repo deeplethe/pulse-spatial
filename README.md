@@ -390,6 +390,23 @@ settled history to absorb a late sample is deliberately not supported: it would
 make the trace a function of delivery. The buffer is in-memory and makes no
 delivery, progress, or throughput claim.
 
+## Restarts
+
+The runtime holds enough state that losing it changes behaviour rather than
+merely forgetting: a monitor nine minutes into a ten-minute deadline simply
+never fires. `pulse_spatial.persistence` writes it out and reads it back.
+
+A snapshot holds the configuration, not the program. Zones, rules, and signals
+come from recompiling the source, so the model lives in one place rather than
+two that can disagree. Restoring into a different model is refused, with the
+mismatch named: a membership bit is interpreted against a zone's bounds, so
+moving them changes what the bit means even though the zone keeps its name.
+
+The property checked is that snapshotting, restoring, and continuing gives
+exactly what continuing without the restart gives. Nothing is claimed about
+surviving a crash mid-write, about two runtimes sharing a snapshot, or about
+storage.
+
 ## Repository map
 
 - `REPRODUCE.md` — top-level paper-to-command reproduction manifest
@@ -427,8 +444,8 @@ delivery, progress, or throughput claim.
 1. Extend the 32-case Python/Lean observable-trace correspondence to a generated
    well-typed surface corpus and prove rule-aware, declaration-ordered runtime
    refinement beyond the current bounded bridge.
-2. Persist the reorder buffer and the runtime's pending monitors so a restart
-   resumes mid-stream instead of losing the window.
+2. Persist the stream reorder buffer alongside the runtime state, which is
+   snapshotted already, so a restart resumes mid-stream rather than mid-window.
 3. Add explicit accuracy regions and coordinate transformations.
 4. Add polygon holes, multipolygons, and explicit antimeridian handling.
 5. Project temporal events and intervals through an OWL-Time profile, and
