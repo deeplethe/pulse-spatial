@@ -345,6 +345,22 @@ theorem applyCompositeImmediates_quiet_of_not_mentions
         applyCompositeImmediate_no_start quiet]
       exact inductionHypothesis (fun r member => absent r (by simp [member]))
 
+/-- The same, once derived members widen what a sample touches. -/
+theorem applyCompositeImmediates_quiet_outside
+    {state : RuleState} {rules : List ConditionRule} {σ σ' : Assignment}
+    {touched : List Id}
+    (updates : UpdatesOutside σ σ' touched)
+    (absent : ∀ rule ∈ rules, mentionsAny rule.condition touched = false) :
+    applyCompositeImmediates state rules σ σ' = state := by
+  induction rules generalizing state with
+  | nil => rfl
+  | cons rule rest inductionHypothesis =>
+      have quiet : ¬ Starts rule.condition σ σ' :=
+        (no_flip_outside updates (absent rule (by simp))).1
+      simp only [applyCompositeImmediates, List.foldl_cons,
+        applyCompositeImmediate_no_start quiet]
+      exact inductionHypothesis (fun r member => absent r (by simp [member]))
+
 /-! ### Monitor creation observes the pre-immediate state
 
 The regression below distinguishes the two possible orders.  One duration rule

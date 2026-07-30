@@ -122,6 +122,75 @@ theorem evalCondition_stable_of_not_mentions
       simp only [evalCondition, List.all_cons] at tail ⊢
       rw [head, tail]
 
+/-! #### Derived members widen the frame
+
+Once a member can be computed from others, sampling one member also refreshes
+everything derived from it, and `UpdatesOnly` no longer describes what a sample
+does.  The frame condition therefore quantifies over the set of touched
+members -- the sampled one together with its dependency closure -- and the
+implementation skips a condition only when it reads none of them. -/
+
+def UpdatesOutside (σ σ' : Assignment) (touched : List Id) : Prop :=
+  ∀ n z, n ∉ touched → σ n z = σ' n z
+
+/-- Sampling one member is the singleton case, so the general statement below
+subsumes the original rather than replacing it. -/
+theorem updatesOnly_iff_outside_singleton (σ σ' : Assignment) (m : Id) :
+    UpdatesOnly σ σ' m ↔ UpdatesOutside σ σ' [m] := by
+  constructor
+  · intro only n z absent
+    exact only n z (by simpa using absent)
+  · intro outside n z different
+    exact outside n z (by simpa using different)
+
+/-- What the runtime computes: does this condition read any touched member. -/
+def mentionsAny (c : Condition) (touched : List Id) : Bool :=
+  touched.any (fun m => mentions c m)
+
+theorem not_mentionsAny_forall
+    {c : Condition} {touched : List Id}
+    (absent : mentionsAny c touched = false) :
+    ∀ a ∈ c, a.member ∉ touched := by
+  intro a present inside
+  have reads : mentions c a.member = true :=
+    List.any_eq_true.mpr ⟨a, present, by simp⟩
+  have touched_true : mentionsAny c touched = true :=
+    List.any_eq_true.mpr ⟨a.member, inside, reads⟩
+  rw [absent] at touched_true
+  exact Bool.noConfusion touched_true
+
+/-- A condition reading no touched member keeps its value.  This is what makes
+the runtime's dependency-closure skip sound once derivations exist. -/
+theorem evalCondition_stable_outside
+    {c : Condition} {σ σ' : Assignment} {touched : List Id}
+    (updates : UpdatesOutside σ σ' touched)
+    (absent : ∀ a ∈ c, a.member ∉ touched) :
+    evalCondition c σ = evalCondition c σ' := by
+  induction c with
+  | nil => rfl
+  | cons a rest inductionHypothesis =>
+      have head : Atom.eval a σ = Atom.eval a σ' := by
+        have bits := updates a.member a.zone (absent a (by simp))
+        simp [Atom.eval, bits]
+      have tail := inductionHypothesis (fun x member => absent x (by simp [member]))
+      simp only [evalCondition, List.all_cons] at tail ⊢
+      rw [head, tail]
+
+theorem no_flip_outside
+    {c : Condition} {σ σ' : Assignment} {touched : List Id}
+    (updates : UpdatesOutside σ σ' touched)
+    (absent : mentionsAny c touched = false) :
+    ¬ Starts c σ σ' ∧ ¬ Cancels c σ σ' := by
+  have stable :=
+    evalCondition_stable_outside updates (not_mentionsAny_forall absent)
+  constructor
+  · rintro ⟨before, after⟩
+    rw [stable, after] at before
+    exact Bool.noConfusion before
+  · rintro ⟨before, after⟩
+    rw [stable, after] at before
+    exact Bool.noConfusion before
+
 /-- Consequently such a sample neither starts nor cancels the condition. -/
 theorem no_flip_of_not_mentions
     {c : Condition} {σ σ' : Assignment} {m : Id}
@@ -313,6 +382,24 @@ theorem startComposite_empty_of_not_mentions
       have head : ¬ CompositeTriggered state rule σ σ' := by
         intro triggered
         exact (no_flip_of_not_mentions updates (absent rule (by simp))).1 triggered.2
+      simp only [startComposite, if_neg head]
+      exact inductionHypothesis (fun r member => absent r (by simp [member]))
+
+/-- The same statement once derived members widen what a sample touches.  This
+is the version that covers the implementation, which skips a rule when its
+condition reads nothing in the sampled member's dependency closure. -/
+theorem startComposite_empty_outside
+    {state : RuleState} {rules : List ConditionRule} {σ σ' : Assignment}
+    {time : Time} {touched : List Id}
+    (updates : UpdatesOutside σ σ' touched)
+    (absent : ∀ rule ∈ rules, mentionsAny rule.condition touched = false) :
+    startComposite state rules σ σ' time = [] := by
+  induction rules with
+  | nil => rfl
+  | cons rule rest inductionHypothesis =>
+      have head : ¬ CompositeTriggered state rule σ σ' := by
+        intro triggered
+        exact (no_flip_outside updates (absent rule (by simp))).1 triggered.2
       simp only [startComposite, if_neg head]
       exact inductionHypothesis (fun r member => absent r (by simp [member]))
 

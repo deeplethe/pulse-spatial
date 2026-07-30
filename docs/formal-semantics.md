@@ -390,6 +390,17 @@ exactly as it does in `PulseFormal.Core`. The module proves:
   `no_flip_of_not_mentions` and `startComposite_empty_of_not_mentions` lift
   that to the lifecycle, which is what licenses restricting re-evaluation to
   mentioning conditions rather than leaving it an unchecked optimization;
+- *the same, once members can be derived* — a sample refreshes everything
+  computed from the sampled member, so `UpdatesOnly` no longer describes what a
+  sample does. `UpdatesOutside` quantifies over the touched set instead, and
+  `updatesOnly_iff_outside_singleton` shows the original is its singleton case,
+  so the generalization subsumes rather than replaces. `mentionsAny` is exactly
+  what the runtime computes over the dependency closure,
+  `not_mentionsAny_forall` connects it to the per-atom condition, and
+  `evalCondition_stable_outside`, `no_flip_outside`,
+  `startComposite_empty_outside`, and `applyCompositeImmediates_quiet_outside`
+  carry the frame property through to the lifecycle. Without these the
+  implementation's skip would be justified only for models with no derivations;
 - *cancellation and start obligations* — `cancels_of_atom_false` and
   `starts_requires_every_atom`;
 - *lifecycle* — `startComposite_deadline_exact` fixes the deadline to the
@@ -417,9 +428,13 @@ sample:
   `applyCompositeImmediates_quiet_of_not_mentions` extends the frame property
   through the whole pass.
 
-Two limits remain. The fold over immediate rules is not characterized, so which
-rule wins when several could fire is fixed by the definition rather than by a
-theorem. And no theorem relates either module to the Python runtime: that
+Three limits remain. The fold over immediate rules is not characterized, so
+which rule wins when several could fire is fixed by the definition rather than
+by a theorem. The executable kernel in `PulseFormal.Signals` samples a member
+directly and does not model derivation, so the frame results above cover the
+condition algebra with derived members while the executable model covers only
+the underived case; the 128-case bridge is correspondingly over underived
+signals. And no theorem relates either module to the Python runtime: that
 correspondence is the finite trace bridge, not refinement.
 
 **Excluded.** Disjunction and nested negation are not in the guard language;
