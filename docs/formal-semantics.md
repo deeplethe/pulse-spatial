@@ -428,14 +428,19 @@ sample:
   `applyCompositeImmediates_quiet_of_not_mentions` extends the frame property
   through the whole pass.
 
-Three limits remain. The fold over immediate rules is not characterized, so
-which rule wins when several could fire is fixed by the definition rather than
-by a theorem. The executable kernel in `PulseFormal.Signals` samples a member
-directly and does not model derivation, so the frame results above cover the
-condition algebra with derived members while the executable model covers only
-the underived case; the 128-case bridge is correspondingly over underived
-signals. And no theorem relates either module to the Python runtime: that
-correspondence is the finite trace bridge, not refinement.
+The executable kernel samples a set of members rather than one:
+`signalSampleTouched` replaces the bits of everything a sample touches, its
+input together with whatever is computed from it. `updateTouched_updatesOutside`
+supplies the frame premise, `signalSampleTouched_starts_nothing_outside` is the
+executable form of the skip, and `updateTouched_singleton` shows the previous
+single-member sample is the singleton case, so the generalization does not
+change what the kernel did before — the existing fixtures regenerate
+identically.
+
+Two limits remain. The fold over immediate rules is not characterized, so which
+rule wins when several could fire is fixed by the definition rather than by a
+theorem. And no theorem relates either module to the Python runtime: that
+correspondence is the finite trace bridges, not refinement.
 
 **Excluded.** Disjunction and nested negation are not in the guard language;
 only conjunctions of atoms are. A guard ranges over one process parameter, so

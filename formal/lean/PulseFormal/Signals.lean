@@ -31,6 +31,30 @@ theorem updateMember_updatesOnly (σ : Assignment) (m : Id) (bits : Id → Bool)
   intro n z different
   simp [updateMember, different]
 
+/-- Replace the bits of every touched member at once.
+
+A sample refreshes the member sampled *and* everything derived from it, so the
+executable model updates a set rather than a single member.  `updateMember` is
+the singleton case. -/
+def updateTouched (σ : Assignment) (touched : List Id) (bits : Id → Id → Bool) :
+    Assignment :=
+  fun n z => if n ∈ touched then bits n z else σ n z
+
+theorem updateTouched_updatesOutside
+    (σ : Assignment) (touched : List Id) (bits : Id → Id → Bool) :
+    UpdatesOutside σ (updateTouched σ touched bits) touched := by
+  intro n z absent
+  simp [updateTouched, absent]
+
+/-- The single-member sample is the singleton touched set, so generalizing the
+kernel does not change what it did before. -/
+theorem updateTouched_singleton (σ : Assignment) (m : Id) (bits : Id → Bool) :
+    updateTouched σ [m] (fun _ z => bits z) = updateMember σ m bits := by
+  funext n z
+  by_cases same : n = m
+  · simp [updateTouched, updateMember, same]
+  · simp [updateTouched, updateMember, same]
+
 structure SignalEnv where
   durationRules : List ConditionRule
   immediateRules : List ConditionRule
@@ -99,16 +123,18 @@ def applyCompositeImmediates
     RuleState :=
   rules.foldl (fun current rule => applyCompositeImmediate current σ σ' rule) state
 
-def signalSample
-    (env : SignalEnv) (x : SignalConfig) (m : Id) (bits : Id → Bool)
-    (time : Time) : SignalOutcome :=
+/-- Sample a set of members at once: the sampled one and everything derived
+from it.  `signalSample` below is the underived case. -/
+def signalSampleTouched
+    (env : SignalEnv) (x : SignalConfig) (touched : List Id)
+    (bits : Id → Id → Bool) (time : Time) : SignalOutcome :=
   if time < x.clock then
     .error x
   else
     let preImmediate :=
       applyDueConditionMonitors x.states env.durationRules (due x.pending time)
     let σ := x.assignment
-    let σ' := updateMember σ m bits
+    let σ' := updateTouched σ touched bits
     .ok
       { assignment := σ'
         states := applyCompositeImmediates preImmediate env.immediateRules σ σ'
@@ -117,6 +143,11 @@ def signalSample
             startComposite preImmediate env.durationRules σ σ' time
         clock := time }
       (dueEvents x.pending time)
+
+def signalSample
+    (env : SignalEnv) (x : SignalConfig) (m : Id) (bits : Id → Bool)
+    (time : Time) : SignalOutcome :=
+  signalSampleTouched env x [m] (fun _ z => bits z) time
 
 def signalAdvance
     (env : SignalEnv) (x : SignalConfig) (time : Time) : SignalOutcome :=
@@ -153,11 +184,32 @@ def signalRun
 
 /-! ### Properties of the executable model -/
 
+theorem signalSampleTouched_backwards_atomic
+    (env : SignalEnv) (x : SignalConfig) (touched : List Id)
+    (bits : Id → Id → Bool) (time : Time) (backwards : time < x.clock) :
+    signalSampleTouched env x touched bits time = .error x := by
+  simp [signalSampleTouched, backwards]
+
 theorem signalSample_backwards_atomic
     (env : SignalEnv) (x : SignalConfig) (m : Id) (bits : Id → Bool)
     (time : Time) (backwards : time < x.clock) :
     signalSample env x m bits time = .error x := by
-  simp [signalSample, backwards]
+  simp [signalSample, signalSampleTouched, backwards]
+
+/-- Sampling members that no duration rule reads starts no monitor.  This is
+the executable form of the widened frame property: the runtime may skip a rule
+whose condition reads nothing in the sampled member's dependency closure. -/
+theorem signalSampleTouched_starts_nothing_outside
+    {env : SignalEnv} {x : SignalConfig} {touched : List Id}
+    {bits : Id → Id → Bool} {time : Time}
+    (absent : ∀ rule ∈ env.durationRules,
+      mentionsAny rule.condition touched = false) :
+    startComposite
+        (applyDueConditionMonitors x.states env.durationRules (due x.pending time))
+        env.durationRules x.assignment
+        (updateTouched x.assignment touched bits) time
+      = [] :=
+  startComposite_empty_outside (updateTouched_updatesOutside _ _ _) absent
 
 theorem signalAdvance_backwards_atomic
     (env : SignalEnv) (x : SignalConfig) (time : Time)
@@ -259,7 +311,7 @@ theorem signalSample_trace
     {time : Time} {next : SignalConfig} {trace : List Event}
     (evaluates : signalSample env x m bits time = .ok next trace) :
     trace = dueEvents x.pending time := by
-  unfold signalSample at evaluates
+  unfold signalSample signalSampleTouched at evaluates
   split at evaluates
   · exact absurd evaluates (by simp)
   · injection evaluates with _ same
@@ -295,11 +347,11 @@ theorem signalSample_pending_decomposition
         startComposite
           (applyDueConditionMonitors x.states env.durationRules (due x.pending time))
           env.durationRules x.assignment (updateMember x.assignment m bits) time := by
-  unfold signalSample at evaluates
+  unfold signalSample signalSampleTouched at evaluates
   split at evaluates
   · exact absurd evaluates (by simp)
   · injection evaluates with same _
-    rw [← same]
+    rw [← same, updateTouched_singleton]
 
 /-! ### The immediate pass -/
 

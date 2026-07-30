@@ -1,6 +1,6 @@
 name = "PulseFormal"
 version = "0.1.0"
-defaultTargets = ["PulseFormal", "pulse_ir", "pulse_traces", "pulse_signal_traces"]
+defaultTargets = ["PulseFormal", "pulse_ir", "pulse_traces", "pulse_signal_traces", "pulse_derived_traces"]
 
 [[lean_lib]]
 name = "PulseFormal"
@@ -16,3 +16,7 @@ root = "TraceMain"
 [[lean_exe]]
 name = "pulse_signal_traces"
 root = "SignalTraceMain"
+
+[[lean_exe]]
+name = "pulse_derived_traces"
+root = "DerivedTraceMain"

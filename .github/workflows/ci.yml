@@ -124,6 +124,11 @@ jobs:
         run: |
           lake exe pulse_signal_traces > /tmp/generated-signal-traces.json
           diff -u generated-signal-traces.json /tmp/generated-signal-traces.json
+      - name: Verify generated derived-member trace fixture
+        working-directory: formal/lean
+        run: |
+          lake exe pulse_derived_traces > /tmp/generated-derived-traces.json
+          diff -u generated-derived-traces.json /tmp/generated-derived-traces.json
 
   persistent-postgis:
     runs-on: ubuntu-latest
