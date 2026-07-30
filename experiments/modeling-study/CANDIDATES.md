@@ -176,6 +176,33 @@ A11 and A12 together are a distinction the domain draws and PULSE already has:
 a warning sign starts a timed check, a positive indicator acts at once. That is
 the difference between a duration-qualified rule and an immediate one.
 
+### Correction: the count finding was a search failure
+
+The paragraph below this one previously concluded that count-based rules do not
+matter, on the strength of one search that returned nothing. That conclusion was
+wrong, and wrong in an instructive way: the search looked for counts in drilling
+material, while counts are standard in **alarm management and equipment
+protection**, which are different literatures.
+
+Searching those directly returns them immediately, from more authoritative
+sources than the drilling training sites the first collection used:
+
+| # | Rule as stated by the source | Ctx | Duration | Agg | Win |
+|---|---|---|---|---|---|
+| F1 | ANSI/ISA-18.2 chattering alarm: repeatedly transitions between alarm and normal "in a short period of time (e.g., three times in one minute)" | any alarm | — | **const**, count | time, 1 min |
+| F2 | The same, reported elsewhere as "more than three times in a 10-minute window" without a change in the underlying process condition | any alarm | — | **const**, count | time, 10 min |
+| F3 | ISA-18.2 alarm rate metrics are counted per 10-minute interval | any alarm | — | **const**, count | time, 10 min |
+| G1 | A motor may be allowed "a maximum of 4 starts per hour, but the starts can be any time within a moving one hour period" | motor, starter-dependent | — | **const**, count | time, 1 h, sliding |
+| G2 | Typical limits: 8–10 starts per hour for a 15 hp motor; as few as one per hour above 250 hp | motor | — | **const**, count | time, 1 h |
+
+G1 is worth quoting exactly. "Any time within a moving one hour period" is a
+sliding time window with a count in it, stated in those words by the source, and
+it is the shape the design has to support rather than an interpretation of one.
+
+An absence found by a single search in one literature is not evidence of
+anything. The earlier conclusion should not have been drawn, and the roadmap
+should not have been offered a reordering on that basis.
+
 ### What the annotation changes
 
 Three findings, and the third reverses a decision.
@@ -185,17 +212,26 @@ Three findings, and the third reverses a decision.
 2. **Two are not signals at all.** A9 (cuttings shape) and D4 (sensor siting)
    are outside any sampled-signal runtime, and should be recorded as such rather
    than counted as expressiveness failures.
-3. **Time-weighted averages are the standard form of an exposure limit, and
-   they are the case the design excludes.** `docs/derived-signals-design.md`
-   sequenced piecewise-constant aggregates first and deferred averages, on the
-   reasoning that counts avoid an arbitrary tick. The collected rules do not
-   support that order: no count-based rule was found in public material, while
-   TWA and STEL appear in every occupational limit. The searched evidence says
-   averages matter more than counts, which is the opposite of the plan.
+3. **Both windowed aggregate shapes are standard, in different literatures.**
+   Counts are how alarm management and equipment protection are written:
+   ISA-18.2 defines a chattering alarm by transitions per minute, and motor
+   ratings limit starts within a sliding hour. Averages are how occupational
+   exposure is written: every TLV, PEL, and STEL is a time-weighted average.
+   Neither displaces the other, so `docs/derived-signals-design.md` was right to
+   plan piecewise-constant aggregates and wrong to treat averages as an
+   excluded case rather than a later one.
 
-That reordering is exactly what a rule collection is for, and it is not a
-conclusion this study is entitled to draw from three web searches. **It needs
-verification before it moves the roadmap.**
+The averages exclusion also rested on a claim that does not survive checking.
+The design said a piecewise-linear aggregate "requires solving for the
+crossing", implying no principled answer. But a sample-and-hold signal is
+piecewise constant, so its windowed average has a piecewise-constant derivative
+and is therefore piecewise *linear*, with breakpoints at each sample instant and
+each sample's window-exit instant -- all known in advance. Between breakpoints
+the crossing is a linear equation with a closed-form solution. No tick and no
+arbitrary resolution are needed; the crossing instant can be scheduled exactly
+as a deadline already is. The honest caveat is that the arithmetic is floating
+point, so the result is deterministic rather than exact in the sense the
+geometry kernel's rational fallback achieves.
 
 ### Sources for the annotation
 
@@ -209,10 +245,20 @@ verification before it moves the roadmap.**
 - Pit gain detection thresholds:
   <https://www.bsee.gov/sites/bsee.gov/files/research-reports/5023aa.pdf>
 
-A search for count-based rules — "N consecutive increases", "N events in a
-shift" — returned no usable material. That absence is recorded because it is
-what reorders the roadmap, and an absence found by three searches is weak
-evidence either way.
+- Chattering alarms and alarm rate metrics:
+  <https://instrumentationtools.com/isa-18-2-alarm-management-in-process-plants/>,
+  <https://plcprogramming.io/blog/what-is-alarm-management>,
+  <https://www.isa.org/getmedia/55b4210e-6cb2-4de4-89f8-2b5b6b46d954/PAS-Understanding-ISA-18-2.pdf>
+- Motor and compressor starts per hour:
+  <https://industrialmonitordirect.com/blogs/knowledgebase/6-starts-per-hour-hv-motor-starting-limits-explained>,
+  <https://support.trane.com/hc/en-us/articles/23288705165325-Compressor-Starts-per-Hour-RTAC>,
+  <https://www.eng-tips.com/threads/maximum-number-of-motor-starts-hour.409873/>
+
+A first search for count-based rules looked only in drilling material and
+returned nothing, which was recorded as evidence that counts do not matter.
+Searching alarm management and motor ratings returns them at once. The lesson is
+kept in the correction above rather than quietly fixed: an absence is only
+evidence when the search covered the place the thing would be.
 
 ---
 
@@ -227,11 +273,10 @@ evidence either way.
 3. **Fill the `?` durations.** Sources rarely state one, practice usually does,
    and the duration is where PULSE's contract is most specific. Every `?` in the
    annotation table is a question for you.
-4. **Confirm or refute the count-versus-average finding.** The annotation claims
-   time-weighted averages matter and counts do not, on the strength of three
-   searches and one absence. If you have seen count-based rules in practice —
-   "three excursions in a shift", "N consecutive increases" — that claim is
-   wrong and the roadmap should not move.
+4. **Check the F and G rules against practice.** They come from alarm
+   management and motor ratings rather than from drilling, so they are the
+   least likely to match what you have actually seen. The exact numbers vary by
+   installation; what matters for the study is the shape, not the constant.
 5. **Do not remove rules for being hard to encode.** That is the study.
 
 ## Protocol once screened
