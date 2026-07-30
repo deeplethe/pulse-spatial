@@ -164,9 +164,16 @@ class GeofenceConstraint:
         # position member for a region and the observed member for a zone.
         key = (self.subject, self.property_name)
         if key not in world.values:
+            # Reported rather than skipped: a constraint that cannot be
+            # evaluated is not a constraint that holds.  A windowed average is
+            # undefined until its window is covered, so a model carrying one
+            # reports this until then, which is the intended reading.
             return (
                 SpatialViolation(
-                    self.name, self.subject, self.region, "asserted position is missing"
+                    self.name,
+                    self.subject,
+                    self.region,
+                    f"{self.property_name} has no value to check",
                 ),
             )
         zone = world.zones.get(self.region)

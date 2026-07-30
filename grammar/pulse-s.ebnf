@@ -11,8 +11,18 @@ declaration         = crs | region | zone | signal | entity | process
    contain "-" and so "a-b" would tokenize as one name.  A signal is read by
    zones, constraints, and questions, but never assigned: an instance does not
    supply it and a scenario may not assume it. *)
-signal              = "signal", type_reference, "=", identifier,
-                      "(", identifier, { ",", identifier }, ")" ;
+signal              = "signal", type_reference, "=",
+                      ( plain_signal | count_signal | average_signal ) ;
+plain_signal        = identifier, "(", identifier, { ",", identifier }, ")" ;
+
+(* A windowed aggregate is distinguished by taking an `over` window.  A count
+   counts crossings of a zone, not samples, because that is what a chattering
+   alarm and a starts-per-hour rating count.  Both change with no sample at all
+   when a value leaves the window. *)
+count_signal        = "count", "(", spatial_event, "(", identifier, ",",
+                      identifier, ")", ",", "over", number, duration_unit, ")" ;
+average_signal      = "average", "(", identifier, ",", "over", number,
+                      duration_unit, ")" ;
 
 crs                 = "crs", identifier, "=", string ;
 region              = "region", identifier, "crs", identifier, "=", polygon ;
@@ -32,6 +42,9 @@ property            = "property", identifier, ":", scalar_type,
                       [ "unit", string ] ;
 spatial_property    = "property", identifier, ":", geometry_type,
                       "crs", identifier ;
+(* An entity may declare several state members: a motor's drive state and its
+   health state are different machines.  The first carries the state role that
+   `world.states` and the projection read; a rule names the member it writes. *)
 state               = "state", identifier, "oneof", "[", identifier,
                       { ",", identifier }, "]" ;
 

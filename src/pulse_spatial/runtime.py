@@ -10,7 +10,7 @@ from typing import Iterable
 from .conditions import Condition, crossing_condition
 from .domains import CROSSING_PREDICATE, Interval, domain_for_value, membership
 from .geometry import Point
-from .model import POSITION_ROLE, SpatialWorld
+from .model import POSITION_ROLE, STATE_ROLE, SpatialWorld
 
 
 class EventKind(str, Enum):
@@ -38,6 +38,10 @@ class GeofenceRule:
     #: single-atom condition that ``kind`` and ``region`` already denote, which
     #: is why omitting it reproduces the previous behaviour exactly.
     condition: Condition | None = None
+    #: The state member this rule writes.  When absent it writes whichever
+    #: member holds the subject's state role, which is what every rule did
+    #: before an entity could carry more than one state machine.
+    state_member: str | None = None
 
     def __post_init__(self) -> None:
         if (
@@ -92,6 +96,13 @@ class _PendingSustainedEvent:
 class ScenarioResult:
     world: SpatialWorld
     events: tuple[GeofenceEvent | SustainedGeofenceEvent, ...]
+
+
+def _state_slot(world: SpatialWorld, rule: GeofenceRule) -> tuple[str, str]:
+    """The ``(subject, member)`` a rule's transition reads and writes."""
+
+    member = rule.state_member or world.member_for_role(rule.subject, STATE_ROLE)
+    return (rule.subject, member)
 
 
 def _condition_for(
@@ -210,9 +221,18 @@ class SpatialRuntime:
 
         self.world.commit_sample(subject, member, target, self._sample_time)
         if self.world.windows and self._sample_time is not None:
-            self.world.windows.observe_value(
-                self.world.window_samples, subject, member, target, self._sample_time
-            )
+            # Every member the sample reaches is offered, not just the sampled
+            # one, so an average may read a derived member such as a rate.
+            for name in self.world.affects(member):
+                value = self.world.values.get((subject, name))
+                if value is not None:
+                    self.world.windows.observe_value(
+                        self.world.window_samples,
+                        subject,
+                        name,
+                        value,
+                        self._sample_time,
+                    )
             self.world.windows.refresh_averages(
                 self.world.window_samples, self.world.values, self._sample_time
             )
@@ -235,10 +255,10 @@ class SpatialRuntime:
             for rule in affected
         }
         for rule in affected:
-            if self.world.states.get(rule.subject) != rule.from_state:
+            if self.world.values.get(_state_slot(self.world, rule)) != rule.from_state:
                 continue
             if not before[rule.name] and after[rule.name]:
-                self.world.states[rule.subject] = rule.to_state
+                self.world.values[_state_slot(self.world, rule)] = rule.to_state
         return tuple(events)
 
     def scenario(self, moves: Iterable[tuple[str, Point]]) -> ScenarioResult:
@@ -485,17 +505,17 @@ class TemporalSpatialRuntime:
             if before[item.name] or not after[item.name]:
                 continue
             rule = self._rules_by_specification.get(item.name)
-            if rule is not None and self.world.states.get(rule.subject) != rule.from_state:
+            if rule is not None and self.world.values.get(_state_slot(self.world, rule)) != rule.from_state:
                 continue
             self._pending[item.name] = _PendingSustainedEvent(item, instant, rule)
         after_immediate = [
             condition.evaluate(self.world, rule.subject) for rule, condition in immediate
         ]
         for position, (rule, _) in enumerate(immediate):
-            if self.world.states.get(rule.subject) != rule.from_state:
+            if self.world.values.get(_state_slot(self.world, rule)) != rule.from_state:
                 continue
             if not before_immediate[position] and after_immediate[position]:
-                self.world.states[rule.subject] = rule.to_state
+                self.world.values[_state_slot(self.world, rule)] = rule.to_state
 
     def _advance_step(self, target_time: datetime) -> tuple[SustainedGeofenceEvent, ...]:
         due = sorted(
@@ -531,10 +551,10 @@ class TemporalSpatialRuntime:
             emitted.append(event)
             if (
                 pending.rule is not None
-                and self.world.states.get(pending.rule.subject)
+                and self.world.values.get(_state_slot(self.world, pending.rule))
                 == pending.rule.from_state
             ):
-                self.world.states[pending.rule.subject] = pending.rule.to_state
+                self.world.values[_state_slot(self.world, pending.rule)] = pending.rule.to_state
             del self._pending[specification.name]
         self.current_time = target_time
         return tuple(emitted)
@@ -629,7 +649,7 @@ class TemporalSpatialRuntime:
             if before[specification.name] or not after[specification.name]:
                 continue
             rule = self._rules_by_specification.get(specification.name)
-            if rule is not None and self.world.states.get(rule.subject) != rule.from_state:
+            if rule is not None and self.world.values.get(_state_slot(self.world, rule)) != rule.from_state:
                 continue
             self._pending[specification.name] = _PendingSustainedEvent(
                 specification,
@@ -644,8 +664,8 @@ class TemporalSpatialRuntime:
             condition.evaluate(self.world, rule.subject) for rule, condition in immediate
         ]
         for position, (rule, _) in enumerate(immediate):
-            if self.world.states.get(rule.subject) != rule.from_state:
+            if self.world.values.get(_state_slot(self.world, rule)) != rule.from_state:
                 continue
             if not before_immediate[position] and after_immediate[position]:
-                self.world.states[rule.subject] = rule.to_state
+                self.world.values[_state_slot(self.world, rule)] = rule.to_state
         return TemporalStepResult(observed_at, instantaneous, sustained)

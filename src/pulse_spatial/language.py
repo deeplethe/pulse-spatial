@@ -79,6 +79,12 @@ class SignalDecl:
     name: str
     function: str
     arguments: tuple[str, ...]
+    #: Set for a windowed aggregate.  Its presence is what distinguishes one
+    #: from an instantaneous derivation.
+    window: "Duration | None" = None
+    #: Set for a windowed count: the crossing direction and the zone crossed.
+    event: str | None = None
+    zone: str | None = None
 
 
 @dataclass(frozen=True, slots=True)

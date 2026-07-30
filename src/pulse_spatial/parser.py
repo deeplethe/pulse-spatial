@@ -312,12 +312,38 @@ class _Parser:
         self.expect("=")
         function = self.identifier()
         self.expect("(")
+        if function == "count":
+            # count(enters(member, Zone), over 1 h)
+            event = self.identifier()
+            self.expect("(")
+            member = self.identifier()
+            self.expect(",")
+            zone = self.identifier()
+            self.expect(")")
+            self.expect(",")
+            self.expect("over")
+            window = self.duration()
+            self.expect(")")
+            return SignalDecl(
+                reference.owner,
+                reference.member,
+                function,
+                (member,),
+                window,
+                event,
+                zone,
+            )
         arguments = [self.identifier()]
+        window = None
         while self.accept(","):
+            if self.accept("over"):
+                # average(member, over 8 h)
+                window = self.duration()
+                break
             arguments.append(self.identifier())
         self.expect(")")
         return SignalDecl(
-            reference.owner, reference.member, function, tuple(arguments)
+            reference.owner, reference.member, function, tuple(arguments), window
         )
 
     def entity(self) -> EntityDecl:

@@ -1,0 +1,72 @@
+// The two windowed rule shapes, from two different standards families.
+//
+// An occupational exposure limit is a time-weighted average: an ACGIH TLV over
+// eight hours, a STEL over fifteen minutes. A chattering alarm and a motor
+// rating are counts inside a moving window: ANSI/ISA-18.2 counts transitions
+// per minute, and a motor rating limits starts "any time within a moving one
+// hour period".
+//
+// Both change with no sample at all, when a value leaves the window. Windows
+// here are shortened so the example runs quickly; the shapes are the standards'.
+// Thresholds await domain screening -- see experiments/modeling-study.
+model ExposureAndStarts version "0.1"
+
+crs C = "http://www.opengis.net/def/crs/OGC/1.3/CRS84"
+
+entity Sensor {
+  property position: Point crs C
+  property h2s: Decimal unit "ppm"
+  state alarm oneof [Clear, Exceeded]
+}
+
+entity Motor {
+  property load: Decimal unit "kW"
+  state drive oneof [Stopped, Running]
+  state health oneof [Normal, Overworked]
+}
+
+zone RunningZone over Motor.drive = oneof [Running]
+
+// A count of crossings inside a moving window, not of samples.
+signal Motor.starts = count(enters(drive, RunningZone), over 10 min)
+zone StartBudget over Motor.starts = range [0, 4]
+
+// The exposure limit's own shape. The mean rises while the reading is high and
+// falls again as old readings leave the window, so the limit can be crossed and
+// recovered with no sample at either instant.
+signal Sensor.exposure = average(h2s, over 10 min)
+zone WithinLimit over Sensor.exposure = range [0, 5]
+
+instance probe: Sensor {
+  position = point(121.50, 31.20)
+  h2s = 0
+  alarm = Clear
+}
+
+instance pump_motor: Motor {
+  load = 55
+  drive = Stopped
+  health = Normal
+}
+
+constraint ExposureLimit {
+  must coveredBy(probe.exposure, WithinLimit)
+  while Sensor.alarm == Clear
+}
+
+process OverExposure(s: Sensor) {
+  when leaves(s.exposure, WithinLimit)
+  changes s.alarm: Clear -> Exceeded
+}
+
+process TooManyStarts(m: Motor) {
+  when leaves(m.starts, StartBudget)
+  changes m.health: Normal -> Overworked
+}
+
+scenario SustainedRelease {
+  assume probe.h2s == 10
+  run 20 min
+  ask coveredBy(probe.exposure, WithinLimit)
+  ask probe.alarm
+}

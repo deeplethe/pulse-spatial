@@ -45,6 +45,7 @@ from .model import (
     SpatialWorld,
 )
 from .parser import parse_pulse
+from .windows import WindowedAverage, WindowedCount, WindowError, WindowSet
 from .runtime import (
     EventKind,
     GeofenceRule,
@@ -65,6 +66,11 @@ _NUMERIC_TYPES = frozenset({"Integer", "Decimal"})
 #: rules needed: a difference expresses both a comparison between live signals
 #: and a margin to a moving bound, and a rate expresses a drilling break.
 _SIGNAL_FUNCTIONS = {"difference": 2, "rate": 1}
+
+#: Windowed aggregates, distinguished by taking an `over` window.  A count
+#: expresses a chattering alarm or a starts-per-hour rating; an average
+#: expresses an exposure limit.
+_WINDOW_FUNCTIONS = frozenset({"count", "average"})
 
 
 @dataclass(frozen=True, slots=True)
@@ -342,6 +348,8 @@ def compile_document(document: ModelDocument) -> CompiledModel:
             raise PulseModelError(f"zone {name!r} collides with a region of that name")
     spatial_members: dict[str, str] = {}
     state_members: dict[str, str] = {}
+    #: Every state member of each entity, not only the one holding the role.
+    all_state_members: dict[str, dict[str, object]] = {}
     for entity_name, entity in entities.items():
         for member in entity.properties:
             if member.type_name != "Point" and member.crs is not None:
@@ -389,21 +397,26 @@ def compile_document(document: ModelDocument) -> CompiledModel:
                     f"{member.crs!r}"
                 )
             spatial_members[entity_name] = member.name
-        if len(entity.states) > 1:
-            raise PulseModelError(
-                f"entity {entity_name!r} may have at most one state member in this slice"
-            )
-        if entity.states:
-            state = entity.states[0]
+        for state in entity.states:
             if len(set(state.values)) != len(state.values):
                 raise PulseModelError(
                     f"state domain {entity_name}.{state.name} contains duplicates"
                 )
-            state_members[entity_name] = state.name
+        if entity.states:
+            # The first declared state carries the state role, which is what
+            # `world.states` and the projection read.  Rules name the member
+            # they write, so further states are ordinary members.
+            state_members[entity_name] = entity.states[0].name
+            all_state_members[entity_name] = {
+                state.name: state for state in entity.states
+            }
 
     # Signals resolve before zones, because a zone may observe a derived member.
     derived_names: dict[str, str] = {}
     derivations: list[Derivation] = []
+    windowed_averages: list[WindowedAverage] = []
+    #: Counts wait for the zone declarations, which are resolved after signals.
+    pending_counts: list[tuple[str, str, str | None, bool, float, str]] = []
     for declaration in document.signals:
         entity = entities.get(declaration.entity)
         if entity is None:
@@ -419,6 +432,50 @@ def compile_document(document: ModelDocument) -> CompiledModel:
         if declaration.name in derived_names:
             # One derivation set serves the whole model, so names are global.
             raise PulseModelError(f"duplicate signal name {declaration.name!r}")
+        if declaration.function in _WINDOW_FUNCTIONS:
+            if declaration.window is None:
+                raise PulseModelError(
+                    f"signal {declaration.name!r} needs an `over` window"
+                )
+            seconds = _duration_seconds(declaration.window)
+            source = declaration.arguments[0]
+            if declaration.function == "average":
+                member = next(
+                    (item for item in entity.properties if item.name == source), None
+                )
+                numeric_signal = derived_names.get(source) == declaration.entity
+                if member is None and not numeric_signal:
+                    raise PulseModelError(
+                        f"signal {declaration.name!r} averages unknown member "
+                        f"{declaration.entity}.{source}"
+                    )
+                if member is not None and member.type_name not in _NUMERIC_TYPES:
+                    raise PulseModelError(
+                        f"signal {declaration.name!r} averages "
+                        f"{declaration.entity}.{source}, which is "
+                        f"{member.type_name} rather than numeric"
+                    )
+                windowed_averages.append(
+                    WindowedAverage(declaration.name, source, seconds)
+                )
+            else:
+                if declaration.event not in {"enters", "leaves"}:
+                    raise PulseModelError(
+                        f"signal {declaration.name!r} counts {declaration.event!r}; "
+                        f"only enters and leaves are crossings"
+                    )
+                pending_counts.append(
+                    (
+                        declaration.name,
+                        source,
+                        declaration.zone,
+                        declaration.event == "enters",
+                        seconds,
+                        declaration.entity,
+                    )
+                )
+            derived_names[declaration.name] = declaration.entity
+            continue
         arity = _SIGNAL_FUNCTIONS.get(declaration.function)
         if arity is None:
             known = ", ".join(sorted(_SIGNAL_FUNCTIONS))
@@ -549,6 +606,39 @@ def compile_document(document: ModelDocument) -> CompiledModel:
         numeric_zones[name] = Zone(name, interval, member=declaration.member)
         zone_entities[name] = declaration.entity
 
+    # Counts resolve after zones, since a count names the zone it crosses.
+    windowed_counts: list[WindowedCount] = []
+    for name, source, zone_name, entering, seconds, owner in pending_counts:
+        if zone_name in numeric_zones:
+            zone = numeric_zones[zone_name]
+            if zone_entities[zone_name] != owner:
+                raise PulseModelError(
+                    f"signal {name!r} counts crossings of zone {zone_name!r}, "
+                    f"declared over {zone_entities[zone_name]!r}, not {owner!r}"
+                )
+            if zone.member != source:
+                raise PulseModelError(
+                    f"signal {name!r} counts crossings of {source!r} but zone "
+                    f"{zone_name!r} observes {zone.member!r}"
+                )
+        elif zone_name in regions:
+            if spatial_members.get(owner) != source:
+                raise PulseModelError(
+                    f"signal {name!r} counts crossings of region {zone_name!r} "
+                    f"against {source!r}, which is not the Point property"
+                )
+        else:
+            raise PulseModelError(
+                f"signal {name!r} counts crossings of unknown zone {zone_name!r}"
+            )
+        windowed_counts.append(
+            WindowedCount(name, source, zone_name, entering, seconds)
+        )
+    try:
+        window_set = WindowSet(windowed_counts, windowed_averages)
+    except WindowError as error:
+        raise PulseModelError(f"invalid windowed signals: {error}") from error
+
     instances = _index_unique(document.instances, "instance")
     instance_entities: dict[str, str] = {}
     instance_values: dict[tuple[str, str], object] = {}
@@ -630,8 +720,13 @@ def compile_document(document: ModelDocument) -> CompiledModel:
                 raise PulseModelError(
                     f"{instance_name}.{state.name} must be one of {state.values!r}"
                 )
-            states[instance_name] = value
+            # Only the role-carrying state goes through the subject-keyed map;
+            # the rest are ordinary members, or the last declared would
+            # overwrite the first in the role's slot.
+            if state.name == state_members.get(instance.entity):
+                states[instance_name] = value
             instance_values[(instance_name, state.name)] = value
+            scalar_values[(instance_name, state.name)] = value
 
     for owner, member_name, target, expected in pending_links:
         if target not in instances:
@@ -665,10 +760,14 @@ def compile_document(document: ModelDocument) -> CompiledModel:
         zones=dict(numeric_zones),
         values=dict(scalar_values),
         derivations=derivation_set,
+        windows=window_set,
     )
     # Settle derived members once, so a model is queryable before any sample.
     for instance_name in instances:
         derivation_set.recompute(world.values, instance_name)
+    # A count of nothing is zero, not absent, so a zone over one reads
+    # correctly before any crossing has happened.
+    world.values.update(window_set.initial_values(instances))
     for observation in document.observations:
         # Checked before resolution, so a signal is named as such rather than
         # reported as an unknown member.
@@ -942,9 +1041,9 @@ def compile_document(document: ModelDocument) -> CompiledModel:
                 f"process {name!r} transition must use parameter "
                 f"{declaration.parameter!r}"
             )
-        if state_members.get(declaration.entity) != transition.member:
+        state = all_state_members.get(declaration.entity, {}).get(transition.member)
+        if state is None:
             raise PulseModelError(f"process {name!r} transition is not a state member")
-        state = entities[declaration.entity].states[0]
         if declaration.from_state not in state.values or declaration.to_state not in state.values:
             raise PulseModelError(f"process {name!r} uses a state outside {state.values!r}")
         for instance_name, instance_entity in instance_entities.items():
@@ -959,6 +1058,7 @@ def compile_document(document: ModelDocument) -> CompiledModel:
                         declaration.to_state,
                         _duration_seconds(declaration.duration),
                         condition,
+                        transition.member,
                     )
                 )
 
