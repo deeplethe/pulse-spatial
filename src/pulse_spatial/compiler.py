@@ -831,6 +831,20 @@ def compile_document(document: ModelDocument) -> CompiledModel:
         "inside": (PREDICATE_INSIDE, False),
     }
 
+    def _walk_path(reference: Reference, entity_name: str, context: str) -> str:
+        """Follow a guard reference's relations, returning the entity reached."""
+
+        current = entity_name
+        for step in reference.path:
+            target = relation_targets.get((current, step))
+            if target is None:
+                raise PulseModelError(
+                    f"{context} follows {step!r}, which is not a relation of "
+                    f"{current!r}"
+                )
+            current = target
+        return current
+
     def _guard_atom(
         keyword: str,
         reference: Reference,
@@ -845,6 +859,9 @@ def compile_document(document: ModelDocument) -> CompiledModel:
         if keyword not in guard_atoms:
             raise PulseModelError(f"{context} uses unsupported term {keyword!r}")
         predicate, negated = guard_atoms[keyword]
+        # The path decides which entity the member is read from; the zone must
+        # be declared over that entity, not over the rule's own parameter.
+        entity_name = _walk_path(reference, entity_name, context)
         if region_name in numeric_zones:
             zone = numeric_zones[region_name]
             if zone_entities[region_name] != entity_name:
@@ -862,7 +879,7 @@ def compile_document(document: ModelDocument) -> CompiledModel:
                     f"{context} uses predicate {predicate!r}, which domain "
                     f"{zone.domain.name!r} does not support"
                 )
-            return Atom(reference.member, region_name, predicate, negated)
+            return Atom(reference.member, region_name, predicate, negated, reference.path)
         if region_name not in regions:
             raise PulseModelError(f"{owner} references unknown region {region_name!r}")
         if spatial_members.get(entity_name) != reference.member:
@@ -875,7 +892,7 @@ def compile_document(document: ModelDocument) -> CompiledModel:
         assert spatial_member.crs is not None
         if crs_declarations[spatial_member.crs].iri != regions[region_name].crs:
             raise PulseModelError(f"{owner} compares geometries in different CRSs")
-        return Atom(reference.member, region_name, predicate, negated)
+        return Atom(reference.member, region_name, predicate, negated, reference.path)
 
     process_declarations = _index_unique(document.processes, "process")
     rules: list[GeofenceRule] = []

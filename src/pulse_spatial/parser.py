@@ -205,6 +205,20 @@ class _Parser:
         self.expect(".")
         return Reference(owner, self.identifier())
 
+    def path_reference(self) -> Reference:
+        """A reference that may traverse relations: ``b.parent.condition``.
+
+        Only guard terms accept one; everywhere else a reference still names a
+        member of the subject directly.
+        """
+
+        owner = self.identifier()
+        self.expect(".")
+        segments = [self.identifier()]
+        while self.accept("."):
+            segments.append(self.identifier())
+        return Reference(owner, segments[-1], tuple(segments[:-1]))
+
     def duration(self) -> Duration:
         value = float(self.number())
         unit = self.identifier()
@@ -411,7 +425,7 @@ class _Parser:
         self.expect("when")
         event = self.identifier()
         self.expect("(")
-        guard_reference = self.reference()
+        guard_reference = self.path_reference()
         self.expect(",")
         region = self.identifier()
         self.expect(")")
@@ -421,7 +435,7 @@ class _Parser:
         while self.accept("and"):
             predicate = self.identifier()
             self.expect("(")
-            term_reference = self.reference()
+            term_reference = self.path_reference()
             self.expect(",")
             term_region = self.identifier()
             self.expect(")")

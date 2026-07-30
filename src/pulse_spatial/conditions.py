@@ -33,21 +33,61 @@ from dataclasses import dataclass
 from .domains import CROSSING_PREDICATE, DomainError, domain_for_value, membership
 
 
+def _link_type():
+    # Imported lazily: `model` imports this module for its predicates.
+    from .model import Link
+
+    return Link
+
+
 @dataclass(frozen=True, slots=True)
 class Atom:
-    """One membership test, optionally negated."""
+    """One membership test, optionally negated.
+
+    ``path`` is a sequence of relations to follow from the subject before
+    reading ``member``, so a rule about one object can read another's signal.
+    An empty path is the subject itself, which is what every atom was before
+    relations existed.
+    """
 
     member: str
     zone: str
     predicate: str = CROSSING_PREDICATE
     negated: bool = False
+    path: tuple[str, ...] = ()
 
     def render(self) -> str:
-        text = f"{self.predicate}({self.member}, {self.zone})"
+        target = ".".join((*self.path, self.member))
+        text = f"{self.predicate}({target}, {self.zone})"
         return f"not {text}" if self.negated else text
 
+    def resolve(self, world, subject: str) -> str | None:
+        """Follow the path, returning the subject the member is read from.
+
+        A broken link gives ``None`` rather than an error: the atom is then
+        false, matching how a missing value is treated.
+        """
+
+        link_type = _link_type()
+        target = subject
+        for step in self.path:
+            link = world.values.get((target, step))
+            if not isinstance(link, link_type):
+                return None
+            target = link.target
+        return target
+
+    def slot(self, world, subject: str) -> tuple[str, str] | None:
+        """Return the ``(subject, member)`` this atom reads, if it resolves."""
+
+        target = self.resolve(world, subject)
+        return None if target is None else (target, self.member)
+
     def evaluate(self, world, subject: str) -> bool:
-        value = world.values.get((subject, self.member))
+        target = self.resolve(world, subject)
+        if target is None:
+            return False
+        value = world.values.get((target, self.member))
         if value is None:
             return False
         zone = world.zones.get(self.zone)
@@ -86,6 +126,17 @@ class Condition:
 
     def mentions(self, member: str) -> bool:
         return member in self.members
+
+    def reads(self, world, subject: str) -> frozenset[tuple[str, str]]:
+        """Return every ``(subject, member)`` slot this condition reads.
+
+        Path-free atoms resolve to the subject itself, so for a condition with
+        no relations this is exactly ``{(subject, m) for m in members}`` and the
+        runtime's filter is unchanged. Relations are what make it wider.
+        """
+
+        slots = (atom.slot(world, subject) for atom in self.atoms)
+        return frozenset(slot for slot in slots if slot is not None)
 
     def render(self) -> str:
         return " and ".join(atom.render() for atom in self.atoms)

@@ -148,16 +148,21 @@ class SpatialRuntime:
             subject, self.world.member_for_role(subject, POSITION_ROLE), target
         )
 
-    def _touches(self, condition: Condition, subject: str, member: str) -> bool:
-        """Whether sampling ``member`` can change ``condition``.
+    def _touches(
+        self, condition: Condition, owner: str, subject: str, member: str
+    ) -> bool:
+        """Whether sampling ``(subject, member)`` can change ``condition``.
 
-        Sampling a member also refreshes everything derived from it, so the
-        frame property quantifies over the dependency closure rather than over
-        the sampled member alone.
+        ``owner`` is the rule's own subject; the condition may read others
+        through relations. Sampling also refreshes everything derived from the
+        member, so the closure is checked rather than the member alone.
         """
 
-        affected = self.world.derivations.affects(member)
-        return any(condition.mentions(name) for name in affected)
+        slots = condition.reads(self.world, owner)
+        return any(
+            (subject, name) in slots
+            for name in self.world.derivations.affects(member)
+        )
 
     def update(self, subject: str, member: str, target: object) -> tuple[GeofenceEvent, ...]:
         """Sample one signal and derive the crossings it causes.
@@ -177,14 +182,17 @@ class SpatialRuntime:
 
         # Condition values are read before the sample is committed, so that a
         # flip is measured against the state this sample replaces.
+        # A rule is no longer restricted to its own subject's samples: through
+        # a relation its condition may read another object's member.
         affected = [
             rule
             for rule in self.rules
-            if rule.subject == subject
-            and self._touches(self.condition_for_rule(rule), subject, member)
+            if self._touches(
+                self.condition_for_rule(rule), rule.subject, subject, member
+            )
         ]
         before = {
-            rule.name: self.condition_for_rule(rule).evaluate(self.world, subject)
+            rule.name: self.condition_for_rule(rule).evaluate(self.world, rule.subject)
             for rule in affected
         }
 
@@ -205,7 +213,7 @@ class SpatialRuntime:
         # Every condition is re-read once, before any rule writes, matching the
         # previous contract in which the triggering events were computed once.
         after = {
-            rule.name: self.condition_for_rule(rule).evaluate(self.world, subject)
+            rule.name: self.condition_for_rule(rule).evaluate(self.world, rule.subject)
             for rule in affected
         }
         for rule in affected:
@@ -295,9 +303,14 @@ class TemporalSpatialRuntime:
         self._rules_by_specification = rules_by_name
         self._pending: dict[str, _PendingSustainedEvent] = {}
 
-    def _touches(self, condition: Condition, subject: str, member: str) -> bool:
-        affected = self.world.derivations.affects(member)
-        return any(condition.mentions(name) for name in affected)
+    def _touches(
+        self, condition: Condition, owner: str, subject: str, member: str
+    ) -> bool:
+        slots = condition.reads(self.world, owner)
+        return any(
+            (subject, name) in slots
+            for name in self.world.derivations.affects(member)
+        )
 
     def condition_for_rule(self, rule: GeofenceRule) -> Condition:
         return _condition_for(
@@ -421,24 +434,31 @@ class TemporalSpatialRuntime:
 
         # Only conditions mentioning the sampled member can flip; every other
         # signal holds its last value, so its conditions keep their truth.
+        # Rules are not restricted to their own subject's samples: through a
+        # relation a condition may read another object's member.
         watched = [
             (specification, self.condition_for_specification(specification))
             for specification in self.specifications
-            if specification.subject == subject
+            if self._touches(
+                self.condition_for_specification(specification),
+                specification.subject,
+                subject,
+                member,
+            )
         ]
-        watched = [item for item in watched if self._touches(item[1], subject, member)]
         immediate = [
             (rule, self.condition_for_rule(rule))
             for rule in self.immediate_rules
-            if rule.subject == subject
+            if self._touches(
+                self.condition_for_rule(rule), rule.subject, subject, member
+            )
         ]
-        immediate = [item for item in immediate if self._touches(item[1], subject, member)]
         before = {
-            specification.name: condition.evaluate(self.world, subject)
+            specification.name: condition.evaluate(self.world, specification.subject)
             for specification, condition in watched
         }
         before_immediate = [
-            condition.evaluate(self.world, subject) for _, condition in immediate
+            condition.evaluate(self.world, rule.subject) for rule, condition in immediate
         ]
 
         # Detect and commit the sampled crossing without applying state rules.
@@ -452,7 +472,7 @@ class TemporalSpatialRuntime:
         ).update(subject, member, target)
 
         after = {
-            specification.name: condition.evaluate(self.world, subject)
+            specification.name: condition.evaluate(self.world, specification.subject)
             for specification, condition in watched
         }
         # Cancellation precedes creation, so a condition that flips false is
@@ -476,7 +496,7 @@ class TemporalSpatialRuntime:
         # conditions are read once, before any of them writes, matching the
         # previous contract in which the triggering events were computed once.
         after_immediate = [
-            condition.evaluate(self.world, subject) for _, condition in immediate
+            condition.evaluate(self.world, rule.subject) for rule, condition in immediate
         ]
         for position, (rule, _) in enumerate(immediate):
             if self.world.states.get(rule.subject) != rule.from_state:

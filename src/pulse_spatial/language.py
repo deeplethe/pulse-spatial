@@ -10,9 +10,12 @@ from typing import TypeAlias
 class Reference:
     owner: str
     member: str
+    #: Relations to follow from ``owner`` before reading ``member``.  Empty for
+    #: every reference that predates relations, so nothing else changes shape.
+    path: tuple[str, ...] = ()
 
     def __str__(self) -> str:
-        return f"{self.owner}.{self.member}"
+        return ".".join((self.owner, *self.path, self.member))
 
 
 @dataclass(frozen=True, slots=True)

@@ -1,0 +1,72 @@
+// A rule that reads two objects.
+//
+// C3 in the collected rules: differential sticking shows as torque and drag
+// rising "while drilling permeable or depleted zones, with the circulation not
+// interrupted". Rising torque alone is routine; rising torque while the pump is
+// still circulating is the indicator. The pump is a different object, so the
+// guard has to leave the string and follow a relation to reach it.
+//
+// Thresholds are illustrative and await domain screening; see
+// experiments/modeling-study/CANDIDATES.md.
+model StuckPipe version "0.1"
+
+crs C = "http://www.opengis.net/def/crs/OGC/1.3/CRS84"
+
+entity Pump {
+  property rate: Decimal unit "L/min"
+  state drive oneof [Running, Stopped]
+}
+
+entity DrillString {
+  property position: Point crs C
+  property torque: Decimal unit "kNm"
+  property pump: Pump
+  state condition oneof [Free, Sticking]
+}
+
+zone NormalTorque over DrillString.torque = range [0, 25] unit "kNm"
+zone Circulating over Pump.drive = oneof [Running]
+
+instance mud_pump: Pump {
+  rate = 2000
+  drive = Running
+}
+
+instance string_1: DrillString {
+  position = point(121.50, 31.20)
+  torque = 18
+  pump = mud_pump
+  condition = Free
+}
+
+// Torque leaving its normal band, while the pump this string is attached to is
+// still circulating, sustained for five minutes.
+process DifferentialSticking(s: DrillString) {
+  when leaves(s.torque, NormalTorque) and inside(s.pump.drive, Circulating) for 5 min
+  changes s.condition: Free -> Sticking
+}
+
+scenario TorqueRiseWhileCirculating {
+  assume string_1.torque == 31
+  run 10 min
+  ask string_1.condition
+}
+
+// The same torque rise with the pump shut down is not differential sticking.
+scenario TorqueRiseWithPumpStopped {
+  assume mud_pump.drive == Stopped
+  assume string_1.torque == 31
+  run 10 min
+  ask string_1.condition
+}
+
+// Assumptions execute at one instant in declaration order, so here the torque
+// rise starts a monitor and the pump stopping cancels it within the same
+// instant. The torque never recovers, yet no event is emitted: it is the
+// conjunction that has to hold, not the signal the rule is named after.
+scenario PumpStoppedAfterRise {
+  assume string_1.torque == 31
+  assume mud_pump.drive == Stopped
+  run 10 min
+  ask string_1.condition
+}
