@@ -32,8 +32,12 @@ region              = "region", identifier, "crs", identifier, "=", polygon ;
    whichever member holds the subject's position. *)
 zone                = "zone", identifier, "over", type_reference, "=",
                       ( numeric_zone | enum_zone ) ;
+(* A deadband makes the zone stateful: leaving uses the plain bounds while
+   returning uses bounds tightened by it, so a value oscillating on the boundary
+   crosses once instead of on every sample.  Without one, membership stays a
+   pure function of the value. *)
 numeric_zone        = "range", "[", number, ",", number, "]",
-                      [ "unit", string ] ;
+                      [ "unit", string ], [ "deadband", number ] ;
 enum_zone           = "oneof", "[", identifier, { ",", identifier }, "]" ;
 
 entity              = "entity", identifier, "{", { entity_member }, "}" ;

@@ -266,6 +266,10 @@ class SpatialWorld:
     #: Retained samples of averaged members, held as long as they cover part of
     #: their window.
     window_samples: dict[tuple[str, str], list[tuple[datetime, float]]]
+    #: The current membership bit per ``(subject, member, zone)``, kept only for
+    #: zones with a deadband, where the bit depends on the previous one.  A zone
+    #: without one is a pure function of the value and stores nothing.
+    membership_bits: dict[tuple[str, str, str], bool]
 
     def __init__(
         self,
@@ -281,6 +285,7 @@ class SpatialWorld:
         windows: WindowSet | None = None,
         window_entries: dict[tuple[str, str], list[datetime]] | None = None,
         window_samples: dict[tuple[str, str], list[tuple[datetime, float]]] | None = None,
+        membership_bits: dict[tuple[str, str, str], bool] | None = None,
     ) -> None:
         self.derivations = derivations or DerivationSet()
         self.history = dict(history or {})
@@ -291,6 +296,7 @@ class SpatialWorld:
         self.window_samples = {
             key: list(value) for key, value in (window_samples or {}).items()
         }
+        self.membership_bits = dict(membership_bits or {})
         self.zones = dict(zones or {})
         for name, spec in (regions or {}).items():
             self.zones[name] = Zone(name, spec)
@@ -352,7 +358,18 @@ class SpatialWorld:
             windows=self.windows,
             window_entries=self.window_entries,
             window_samples=self.window_samples,
+            membership_bits=self.membership_bits,
         )
+
+    def held_bit(self, subject: str, member: str, zone_name: str) -> bool | None:
+        """The stored membership bit, or ``None`` when the zone is stateless."""
+
+        return self.membership_bits.get((subject, member, zone_name))
+
+    def hold_bit(
+        self, subject: str, member: str, zone_name: str, held: bool
+    ) -> None:
+        self.membership_bits[(subject, member, zone_name)] = held
 
     def affects(self, member: str) -> frozenset[str]:
         """Every member a sample of ``member`` can change.

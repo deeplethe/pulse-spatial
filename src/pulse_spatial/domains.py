@@ -131,12 +131,32 @@ class Interval:
     minimum: float
     maximum: float
     unit: str | None = None
+    #: How far back inside the bounds a value must come before it counts as
+    #: having returned.  Leaving uses the plain bounds; re-entering uses bounds
+    #: tightened by this much, so a value oscillating within it crosses once
+    #: rather than on every sample.
+    deadband: float = 0.0
 
     def __post_init__(self) -> None:
         if not isfinite(self.minimum) or not isfinite(self.maximum):
             raise ValueError("Interval bounds must be finite")
         if self.minimum > self.maximum:
             raise ValueError("Interval lower bound cannot exceed its upper bound")
+        if not isfinite(self.deadband) or self.deadband < 0:
+            raise ValueError("Interval deadband must be finite and non-negative")
+        if 2 * self.deadband > self.maximum - self.minimum:
+            raise ValueError("Interval deadband cannot exceed half its width")
+
+    @property
+    def stateful(self) -> bool:
+        return self.deadband > 0.0
+
+    def re_entry(self) -> "Interval":
+        """The tightened interval a value must reach to count as returned."""
+
+        return Interval(
+            self.minimum + self.deadband, self.maximum - self.deadband, self.unit
+        )
 
     def on_boundary(self, value: float) -> bool:
         return value == self.minimum or value == self.maximum
@@ -265,11 +285,22 @@ def domain_for_zone(zone: Any) -> Domain:
     raise DomainError(f"no registered domain accepts zone {zone!r}")
 
 
-def membership(value: Any, zone: Any, predicate: str = CROSSING_PREDICATE) -> bool:
+def membership(
+    value: Any,
+    zone: Any,
+    predicate: str = CROSSING_PREDICATE,
+    previous: bool | None = None,
+) -> bool:
     """Return the membership bit, dispatching on the value's domain.
 
     This is the single indirection the temporal kernel calls.  Every event,
     monitor, and normative check in the runtime reduces to this bit.
+
+    ``previous`` is the bit this value is replacing.  It matters only for a zone
+    with a deadband, where leaving uses the plain bounds and re-entering uses
+    tightened ones, so the bit depends on where the value came from and not only
+    on where it is.  Without a deadband it is ignored and the bit stays a pure
+    function of the value.
     """
 
     domain = domain_for_value(value)
@@ -278,4 +309,8 @@ def membership(value: Any, zone: Any, predicate: str = CROSSING_PREDICATE) -> bo
             f"zone {zone!r} does not belong to domain {domain.name!r} "
             f"selected for value {value!r}"
         )
+    if previous is False and isinstance(zone, Interval) and zone.stateful:
+        # Outside already: the value has to reach the tightened interval before
+        # it counts as returned.
+        return domain.membership(value, zone.re_entry(), predicate)
     return domain.membership(value, zone, predicate)

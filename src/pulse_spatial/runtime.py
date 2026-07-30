@@ -212,8 +212,19 @@ class SpatialRuntime:
                 continue
             if not domain.zone_applies(source, zone.spec):
                 continue
-            was_inside = membership(source, zone.spec, CROSSING_PREDICATE)
-            is_inside = membership(target, zone.spec, CROSSING_PREDICATE)
+            # A stateful zone remembers where the value came from, so the bit is
+            # carried forward rather than recomputed from scratch each sample.
+            held = self.world.held_bit(subject, member, zone_name)
+            was_inside = (
+                held
+                if held is not None
+                else membership(source, zone.spec, CROSSING_PREDICATE)
+            )
+            is_inside = membership(
+                target, zone.spec, CROSSING_PREDICATE, was_inside
+            )
+            if isinstance(zone.spec, Interval) and zone.spec.stateful:
+                self.world.hold_bit(subject, member, zone_name, is_inside)
             if not was_inside and is_inside:
                 events.append(GeofenceEvent(EventKind.ENTERS, subject, zone_name))
             elif was_inside and not is_inside:

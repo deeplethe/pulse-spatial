@@ -100,7 +100,15 @@ class Atom:
         if not domain.zone_applies(value, zone.spec):
             return False
         try:
-            held = membership(value, zone.spec, self.predicate)
+            # A zone with a deadband is stateful, so the bit the condition reads
+            # is the one the runtime is holding rather than a fresh computation
+            # from the value; otherwise the two would disagree at the boundary.
+            held = membership(
+                value,
+                zone.spec,
+                self.predicate,
+                world.held_bit(target, self.member, self.zone),
+            )
         except DomainError:
             return False
         return not held if self.negated else held

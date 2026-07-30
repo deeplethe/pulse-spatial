@@ -64,6 +64,9 @@ class ZoneDecl:
     #: Set when the zone is declared over a finite state domain instead of a
     #: numeric range.
     values: tuple[str, ...] | None = None
+    #: How far back inside the bounds a value must come before it counts as
+    #: returned.  Zero leaves membership a pure function of the value.
+    deadband: float = 0.0
 
 
 @dataclass(frozen=True, slots=True)

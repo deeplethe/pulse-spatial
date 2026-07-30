@@ -298,6 +298,7 @@ class _Parser:
         maximum = self.number()
         self.expect("]")
         unit = self.string() if self.accept("unit") else None
+        deadband = float(self.number()) if self.accept("deadband") else 0.0
         return ZoneDecl(
             name,
             reference.owner,
@@ -305,6 +306,7 @@ class _Parser:
             float(minimum),
             float(maximum),
             unit,
+            deadband=deadband,
         )
 
     def signal(self) -> SignalDecl:

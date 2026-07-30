@@ -572,7 +572,11 @@ def compile_document(document: ModelDocument) -> CompiledModel:
                     f"carries none"
                 )
             try:
-                interval = Interval(declaration.minimum, declaration.maximum)
+                interval = Interval(
+                    declaration.minimum,
+                    declaration.maximum,
+                    deadband=declaration.deadband,
+                )
             except ValueError as error:
                 raise PulseModelError(
                     f"zone {name!r} is not a valid interval: {error}"
@@ -600,7 +604,12 @@ def compile_document(document: ModelDocument) -> CompiledModel:
                 f"{declaration.entity}.{declaration.member} declares {member.unit!r}"
             )
         try:
-            interval = Interval(declaration.minimum, declaration.maximum, member.unit)
+            interval = Interval(
+                declaration.minimum,
+                declaration.maximum,
+                member.unit,
+                declaration.deadband,
+            )
         except ValueError as error:
             raise PulseModelError(f"zone {name!r} is not a valid interval: {error}") from error
         numeric_zones[name] = Zone(name, interval, member=declaration.member)

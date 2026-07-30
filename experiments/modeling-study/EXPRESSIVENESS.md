@@ -121,6 +121,14 @@ And one that is not an aggregate at all:
    threshold for a long time. This was not predicted, and it is the one that
    would show up first in a deployment.
 
+   **Since implemented** — `range [2, 8] deadband 0.5`. Writing the test made
+   the cost concrete and worse than expected: without a deadband, a reading
+   oscillating on the limit does not merely produce noise, it *cancels the
+   monitor on every return*, so a genuinely sustained excursion never
+   accumulates its ten minutes and the alarm is never raised. The failure mode
+   is a missed alarm, not a repeated one. `tests/test_deadband.py` holds both
+   halves of that comparison.
+
 ## What the workarounds cost
 
 Three of the five leave the model:
